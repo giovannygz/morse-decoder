@@ -187,7 +187,7 @@ fn js_err_to_string(err: JsValue) -> String {
 }
 
 /// Enumerates browser audio input devices asynchronously via `navigator.mediaDevices.enumerateDevices()`.
-pub fn request_audio_devices(out: WebDevicesSlot) {
+pub fn request_audio_devices(out: WebDevicesSlot, is_es: bool) {
     wasm_bindgen_futures::spawn_local(async move {
         let result = async {
             let window = web_sys::window().ok_or("No hay objeto window disponible.")?;
@@ -208,9 +208,13 @@ pub fn request_audio_devices(out: WebDevicesSlot) {
                         let id = info.device_id();
                         let raw_label = info.label();
                         let label = if raw_label.trim().is_empty() {
-                            let l = format!(
-                                "Micrófono #{unnamed_idx} (concede permiso para ver nombre)"
-                            );
+                            let l = if is_es {
+                                format!(
+                                    "Micrófono #{unnamed_idx} (concede permiso para ver nombre)"
+                                )
+                            } else {
+                                format!("Microphone #{unnamed_idx} (grant permission for name)")
+                            };
                             unnamed_idx += 1;
                             l
                         } else {

@@ -1,0 +1,65 @@
+[package]
+name = "morse-decoder"
+version = "0.1.0"
+edition = "2021"
+description = "Desktop, CLI, and WebAssembly Morse code decoder and generator with dark-theme GUI and pure-Rust MP3 export"
+
+[dependencies]
+anyhow = "1"
+eframe = "0.31"
+hound = "3.5"
+sori-mp3-enc = "0.3"
+symphonia = { version = "0.5", features = [
+    "mp3",
+    "wav",
+    "pcm",
+    "ogg",
+    "vorbis",
+    "flac",
+    "aac",
+    "isomp4",
+    "adpcm",
+] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+clap = { version = "4", features = ["derive"] }
+cpal = "0.15"
+ctrlc = "3.4"
+rfd = "0.15"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "HtmlInputElement",
+    "HtmlAnchorElement",
+    "File",
+    "FileList",
+    "Blob",
+    "BlobPropertyBag",
+    "Url",
+    "Navigator",
+    "MediaDevices",
+    "MediaDeviceInfo",
+    "MediaDeviceKind",
+    "MediaStream",
+    "MediaStreamTrack",
+    "MediaStreamConstraints",
+    "AudioContext",
+    "MediaStreamAudioSourceNode",
+    "ScriptProcessorNode",
+    "AudioProcessingEvent",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioScheduledSourceNode",
+    "Storage",
+    "console",
+] }

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Morse Decoder Studio</title>
+  <link data-trunk rel="rust" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0d1016;
+      color: #e9eef6;
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #loading_overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background-color: #0d1016;
+      gap: 10px;
+      z-index: 10;
+    }
+    #loading_overlay h1 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: 0.08em;
+      color: #e9eef6;
+    }
+    #loading_overlay span {
+      color: #38bdf8;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="morse_canvas"></canvas>
+  <div id="loading_overlay">
+    <h1>MORSE DECODER <span>STUDIO</span></h1>
+    <span>Cargando interfaz WebAssembly...</span>
+    <noscript>Se requiere JavaScript para ejecutar esta aplicación en el navegador.</noscript>
+  </div>
+</body>
+</html>

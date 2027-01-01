@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest an improvement for Morse Decoder Studio
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Proposed feature
+      description: Describe what you would like to add or improve.
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target area
+      options:
+        - Web App (WebAssembly)
+        - Desktop GUI
+        - CLI
+        - Audio DSP / Decoding accuracy
+        - All / Cross-platform
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+    validations:
+      required: false

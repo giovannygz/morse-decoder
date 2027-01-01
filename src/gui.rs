@@ -1,24 +1,24 @@
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
 use std::collections::VecDeque;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
-#[cfg(target_arch = "wasm32")]
-use std::cell::RefCell;
 #[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect,
     RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Vec2,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::audio_file::{generate_morse_mp3, generate_morse_wav, load_audio_file};
 #[cfg(target_arch = "wasm32")]
 use crate::audio_file::{
     encode_morse_mp3_bytes, encode_morse_wav_bytes, synthesize_morse_timed, SynthesizedMorse,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::audio_file::{generate_morse_mp3, generate_morse_wav, load_audio_file};
 use crate::audio_file::{load_audio_bytes, AudioData, MAX_AUDIO_BYTES};
 use crate::dsp::{envelope_to_segments, extract_envelope, ToneTracker};
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,8 +28,9 @@ use crate::timing::{decode_segments, LiveEvent, LiveTimingDecoder};
 #[cfg(target_arch = "wasm32")]
 use crate::web_platform::{
     request_audio_devices, start_web_capture, storage_get, storage_set, trigger_file_download,
-    trigger_file_open, WebAudioDevice, WebAudioPlayer, WebCaptureHandle, STORAGE_KEY_DEVICE_ID,
-    STORAGE_KEY_DEVICE_LABEL, STORAGE_KEY_LANG, STORAGE_KEY_THEME,
+    trigger_file_open, WebAudioPlayer, WebCaptureHandle, WebCaptureSlot, WebDevicesSlot,
+    WebFileSlot, STORAGE_KEY_DEVICE_ID, STORAGE_KEY_DEVICE_LABEL, STORAGE_KEY_LANG,
+    STORAGE_KEY_THEME,
 };
 
 const MAX_HISTORY_SECONDS: f32 = 60.0;
@@ -647,11 +648,11 @@ pub struct MorseGuiApp {
     #[cfg(target_arch = "wasm32")]
     web_sample_queue: Rc<RefCell<VecDeque<Vec<f32>>>>,
     #[cfg(target_arch = "wasm32")]
-    web_devices_slot: Rc<RefCell<Option<Result<Vec<WebAudioDevice>, String>>>>,
+    web_devices_slot: WebDevicesSlot,
     #[cfg(target_arch = "wasm32")]
-    web_capture_slot: Rc<RefCell<Option<Result<WebCaptureHandle, String>>>>,
+    web_capture_slot: WebCaptureSlot,
     #[cfg(target_arch = "wasm32")]
-    web_file_slot: Rc<RefCell<Option<Result<(String, Vec<u8>), String>>>>,
+    web_file_slot: WebFileSlot,
     tracker: Option<ToneTracker>,
     decoder: Option<LiveTimingDecoder>,
     scope: ScopeBuffer,
@@ -902,15 +903,23 @@ impl MorseGuiApp {
         } else {
             None
         };
-        let tracker =
-            ToneTracker::new(sample_rate, fixed_freq, manual_thresh, self.live_min_amplitude);
+        let tracker = ToneTracker::new(
+            sample_rate,
+            fixed_freq,
+            manual_thresh,
+            self.live_min_amplitude,
+        );
         let hop_ms = tracker.hop_ms();
         let decoder = LiveTimingDecoder::new(hop_ms, self.live_wpm, self.live_adaptive_wpm);
         self.scope = ScopeBuffer::new(hop_ms, MAX_HISTORY_SECONDS);
         self.prev_debounced_on = false;
         let msg = match self.lang {
-            Language::Es => format!("Escuchando en '{device_label}' ({sample_rate} Hz, {channels} ch)"),
-            Language::En => format!("Listening on '{device_label}' ({sample_rate} Hz, {channels} ch)"),
+            Language::Es => {
+                format!("Escuchando en '{device_label}' ({sample_rate} Hz, {channels} ch)")
+            }
+            Language::En => {
+                format!("Listening on '{device_label}' ({sample_rate} Hz, {channels} ch)")
+            }
         };
         self.live_status = Some((msg, false));
         self.tracker = Some(tracker);
@@ -928,7 +937,11 @@ impl MorseGuiApp {
                 self.devices = list;
                 self.selected_device_idx = prev_name
                     .and_then(|name| self.devices.iter().position(|d| d == &name))
-                    .or_else(|| if self.devices.is_empty() { None } else { Some(0) });
+                    .or(if self.devices.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    });
                 let msg = match self.lang {
                     Language::Es => format!("{} dispositivo(s) detectado(s).", self.devices.len()),
                     Language::En => format!("{} device(s) detected.", self.devices.len()),
@@ -1157,7 +1170,11 @@ impl MorseGuiApp {
                                 .as_deref()
                                 .and_then(|lbl| self.devices.iter().position(|x| x == lbl))
                         })
-                        .or_else(|| if self.devices.is_empty() { None } else { Some(0) });
+                        .or(if self.devices.is_empty() {
+                            None
+                        } else {
+                            Some(0)
+                        });
 
                     if self.web_capture.is_none() {
                         let msg = match self.lang {
@@ -1222,12 +1239,8 @@ impl MorseGuiApp {
                 let segments = envelope_to_segments(&envelope, None);
                 let result = decode_segments(&segments, wpm);
 
-                let mut tracker = ToneTracker::new(
-                    audio.sample_rate,
-                    Some(envelope.detected_freq),
-                    None,
-                    0.012,
-                );
+                let mut tracker =
+                    ToneTracker::new(audio.sample_rate, Some(envelope.detected_freq), None, 0.012);
                 let hop_ms = tracker.hop_ms();
                 let preview_secs = audio.duration_secs.max(0.5);
                 let mut scope = ScopeBuffer::new(hop_ms, preview_secs.min(MAX_HISTORY_SECONDS));
@@ -1278,7 +1291,7 @@ impl MorseGuiApp {
                 self.file_status = Some((self.strings().msg_file_decoded.to_string(), false));
             }
             Err(err) => {
-                self.file_status = Some((format!("{err}"), true));
+                self.file_status = Some((err.to_string(), true));
             }
         }
     }
@@ -1386,16 +1399,13 @@ impl MorseGuiApp {
                     let es_selected = self.lang == Language::Es;
                     if ui
                         .add(
-                            egui::Button::new(
-                                RichText::new("EN")
-                                    .size(11.0)
-                                    .strong()
-                                    .color(if en_selected {
-                                        p.on_accent_text
-                                    } else {
-                                        p.text_primary
-                                    }),
-                            )
+                            egui::Button::new(RichText::new("EN").size(11.0).strong().color(
+                                if en_selected {
+                                    p.on_accent_text
+                                } else {
+                                    p.text_primary
+                                },
+                            ))
                             .fill(if en_selected {
                                 p.accent_cyan
                             } else {
@@ -1410,16 +1420,13 @@ impl MorseGuiApp {
                     }
                     if ui
                         .add(
-                            egui::Button::new(
-                                RichText::new("ES")
-                                    .size(11.0)
-                                    .strong()
-                                    .color(if es_selected {
-                                        p.on_accent_text
-                                    } else {
-                                        p.text_primary
-                                    }),
-                            )
+                            egui::Button::new(RichText::new("ES").size(11.0).strong().color(
+                                if es_selected {
+                                    p.on_accent_text
+                                } else {
+                                    p.text_primary
+                                },
+                            ))
                             .fill(if es_selected {
                                 p.accent_cyan
                             } else {
@@ -1474,19 +1481,16 @@ impl MorseGuiApp {
 
                 ui.add_space(10.0);
                 if is_live {
-                    let stop_btn = egui::Button::new(
-                        RichText::new(s.stop).strong().color(Color32::WHITE),
-                    )
-                    .fill(p.stop_btn_bg)
-                    .min_size(Vec2::new(108.0, 28.0));
+                    let stop_btn =
+                        egui::Button::new(RichText::new(s.stop).strong().color(Color32::WHITE))
+                            .fill(p.stop_btn_bg)
+                            .min_size(Vec2::new(108.0, 28.0));
                     if ui.add(stop_btn).clicked() {
                         self.stop_live();
                     }
                 } else {
                     let start_btn = egui::Button::new(
-                        RichText::new(s.start_live)
-                            .strong()
-                            .color(p.on_accent_text),
+                        RichText::new(s.start_live).strong().color(p.on_accent_text),
                     )
                     .fill(p.accent_green)
                     .min_size(Vec2::new(136.0, 28.0));
@@ -1546,7 +1550,12 @@ impl MorseGuiApp {
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 let (freq, mag, floor, in_tone) = match self.tracker.as_ref() {
-                    Some(t) => (t.locked_freq(), t.current_mag(), t.noise_floor(), t.in_tone()),
+                    Some(t) => (
+                        t.locked_freq(),
+                        t.current_mag(),
+                        t.noise_floor(),
+                        t.in_tone(),
+                    ),
                     None => (0.0, 0.0, 0.0, false),
                 };
                 let wpm = self
@@ -1567,11 +1576,11 @@ impl MorseGuiApp {
 
                 if let Some((msg, is_err)) = &self.live_status {
                     ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(msg)
-                            .size(12.0)
-                            .color(if *is_err { p.accent_red } else { p.text_muted }),
-                    );
+                    ui.label(RichText::new(msg).size(12.0).color(if *is_err {
+                        p.accent_red
+                    } else {
+                        p.text_muted
+                    }));
                 }
             });
         });
@@ -1592,8 +1601,8 @@ impl MorseGuiApp {
                 ui.add_space(12.0);
                 ui.label(RichText::new(s.scale_label).color(p.text_muted));
                 if ui.small_button(" − ").clicked() {
-                    self.live_window_secs =
-                        (self.live_window_secs - 5.0).clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
+                    self.live_window_secs = (self.live_window_secs - 5.0)
+                        .clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
                 }
                 ui.add(
                     egui::Slider::new(
@@ -1604,8 +1613,8 @@ impl MorseGuiApp {
                     .suffix(" s"),
                 );
                 if ui.small_button(" + ").clicked() {
-                    self.live_window_secs =
-                        (self.live_window_secs + 5.0).clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
+                    self.live_window_secs = (self.live_window_secs + 5.0)
+                        .clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1639,7 +1648,11 @@ impl MorseGuiApp {
             ui.label(RichText::new(s.gen_subtitle).color(p.text_muted));
             ui.add_space(10.0);
 
-            ui.label(RichText::new(s.gen_input_label).strong().color(p.text_primary));
+            ui.label(
+                RichText::new(s.gen_input_label)
+                    .strong()
+                    .color(p.text_primary),
+            );
             ui.add_space(4.0);
             let text_resp = ui.add(
                 TextEdit::multiline(&mut self.gen_text)
@@ -1653,7 +1666,11 @@ impl MorseGuiApp {
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(s.gen_preview_label).strong().color(p.text_primary));
+                ui.label(
+                    RichText::new(s.gen_preview_label)
+                        .strong()
+                        .color(p.text_primary),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.gen_dirty {
                         ui.label(
@@ -1674,13 +1691,13 @@ impl MorseGuiApp {
                     #[cfg(target_arch = "wasm32")]
                     if self.web_player.is_some() {
                         ui.add_space(12.0);
-                        let follow_lbl = RichText::new(s.gen_follow_playback)
-                            .size(12.0)
-                            .color(if self.gen_follow_playback {
+                        let follow_lbl = RichText::new(s.gen_follow_playback).size(12.0).color(
+                            if self.gen_follow_playback {
                                 p.accent_cyan
                             } else {
                                 p.text_muted
-                            });
+                            },
+                        );
                         ui.checkbox(&mut self.gen_follow_playback, follow_lbl);
                     }
                 });
@@ -1697,24 +1714,22 @@ impl MorseGuiApp {
                     #[cfg(target_arch = "wasm32")]
                     if self.gen_show_spotlight {
                         if let Some(synth) = self.gen_cached_audio.as_ref() {
-                            let (elapsed, total, is_playing) = match self.web_player.as_ref() {
-                                Some(player) => (
-                                    player.elapsed_secs(),
-                                    player.duration_secs().max(0.01),
-                                    true,
-                                ),
-                                None => (
-                                    self.gen_last_elapsed_secs.min(synth.duration_secs),
-                                    synth.duration_secs.max(0.01),
-                                    false,
-                                ),
+                            let progress = match self.web_player.as_ref() {
+                                Some(player) => PlaybackProgress {
+                                    elapsed: player.elapsed_secs(),
+                                    total: player.duration_secs().max(0.01),
+                                    is_playing: true,
+                                },
+                                None => PlaybackProgress {
+                                    elapsed: self.gen_last_elapsed_secs.min(synth.duration_secs),
+                                    total: synth.duration_secs.max(0.01),
+                                    is_playing: false,
+                                },
                             };
                             seek_to_secs = render_playback_spotlight(
                                 ui,
                                 synth,
-                                elapsed,
-                                total,
-                                is_playing,
+                                progress,
                                 &mut self.gen_follow_playback,
                                 p,
                                 s,
@@ -1766,7 +1781,11 @@ impl MorseGuiApp {
             }
 
             ui.add_space(14.0);
-            ui.label(RichText::new(s.gen_params_label).strong().color(p.text_primary));
+            ui.label(
+                RichText::new(s.gen_params_label)
+                    .strong()
+                    .color(p.text_primary),
+            );
             ui.add_space(6.0);
 
             egui::Grid::new("gen_params_grid")
@@ -1803,10 +1822,7 @@ impl MorseGuiApp {
 
                     ui.label(RichText::new(s.gen_noise_label).color(p.text_muted));
                     changed |= ui
-                        .add(
-                            egui::Slider::new(&mut self.gen_noise, 0.0..=0.20)
-                                .fixed_decimals(3),
-                        )
+                        .add(egui::Slider::new(&mut self.gen_noise, 0.0..=0.20).fixed_decimals(3))
                         .changed();
                     ui.end_row();
                 });
@@ -1910,10 +1926,8 @@ impl MorseGuiApp {
                                 let kb = std::fs::metadata(&path)
                                     .map(|m| m.len() as f32 / 1024.0)
                                     .unwrap_or(0.0);
-                                self.gen_status = Some((
-                                    format!("MP3: {} ({kb:.1} KB)", path.display()),
-                                    false,
-                                ));
+                                self.gen_status =
+                                    Some((format!("MP3: {} ({kb:.1} KB)", path.display()), false));
                             }
                             Err(err) => {
                                 self.gen_status = Some((format!("{err}"), true));
@@ -1971,10 +1985,8 @@ impl MorseGuiApp {
                                 let kb = std::fs::metadata(&path)
                                     .map(|m| m.len() as f32 / 1024.0)
                                     .unwrap_or(0.0);
-                                self.gen_status = Some((
-                                    format!("WAV: {} ({kb:.1} KB)", path.display()),
-                                    false,
-                                ));
+                                self.gen_status =
+                                    Some((format!("WAV: {} ({kb:.1} KB)", path.display()), false));
                             }
                             Err(err) => {
                                 self.gen_status = Some((format!("{err}"), true));
@@ -2049,7 +2061,7 @@ impl MorseGuiApp {
                 self.file_playhead_secs = start_at;
             }
             Err(err) => {
-                self.file_status = Some((format!("{err}"), true));
+                self.file_status = Some((err.to_string(), true));
             }
         }
     }
@@ -2373,7 +2385,11 @@ impl MorseGuiApp {
                     } else {
                         6.0
                     };
-                    bp.circle_filled(Pos2::new(thumb_x, track_rect.center().y), thumb_r, p.accent_cyan);
+                    bp.circle_filled(
+                        Pos2::new(thumb_x, track_rect.center().y),
+                        thumb_r,
+                        p.accent_cyan,
+                    );
                     bp.circle_stroke(
                         Pos2::new(thumb_x, track_rect.center().y),
                         thumb_r,
@@ -2392,7 +2408,11 @@ impl MorseGuiApp {
         } else {
             card_frame(p).show(ui, |ui| {
                 ui.centered_and_justified(|ui| {
-                    ui.label(RichText::new(s.file_empty_hint).color(p.text_muted).size(14.0));
+                    ui.label(
+                        RichText::new(s.file_empty_hint)
+                            .color(p.text_muted)
+                            .size(14.0),
+                    );
                 });
             });
         }
@@ -2500,16 +2520,12 @@ impl eframe::App for MorseGuiApp {
         match self.tab {
             ActiveTab::Live => {
                 egui::TopBottomPanel::bottom("two_line_output_panel")
-                    .frame(
-                        Frame::new()
-                            .fill(p.bg)
-                            .inner_margin(Margin {
-                                left: 14,
-                                right: 14,
-                                top: 0,
-                                bottom: 12,
-                            }),
-                    )
+                    .frame(Frame::new().fill(p.bg).inner_margin(Margin {
+                        left: 14,
+                        right: 14,
+                        top: 0,
+                        bottom: 12,
+                    }))
                     .show(ctx, |ui| {
                         render_two_line_output_card(
                             ui,
@@ -2524,16 +2540,12 @@ impl eframe::App for MorseGuiApp {
             ActiveTab::File => {
                 if let Some(view) = &self.file_result {
                     egui::TopBottomPanel::bottom("two_line_output_panel")
-                        .frame(
-                            Frame::new()
-                                .fill(p.bg)
-                                .inner_margin(Margin {
-                                    left: 14,
-                                    right: 14,
-                                    top: 0,
-                                    bottom: 12,
-                                }),
-                        )
+                        .frame(Frame::new().fill(p.bg).inner_margin(Margin {
+                            left: 14,
+                            right: 14,
+                            top: 0,
+                            bottom: 12,
+                        }))
                         .show(ctx, |ui| {
                             render_two_line_output_card(
                                 ui,
@@ -2699,16 +2711,11 @@ fn tab_button(
     p: &UiPalette,
 ) {
     let selected = *current == target;
-    let btn = egui::Button::new(
-        RichText::new(label)
-            .size(13.5)
-            .strong()
-            .color(if selected {
-                p.on_accent_text
-            } else {
-                p.text_primary
-            }),
-    )
+    let btn = egui::Button::new(RichText::new(label).size(13.5).strong().color(if selected {
+        p.on_accent_text
+    } else {
+        p.text_primary
+    }))
     .fill(if selected { p.accent_cyan } else { p.input_bg })
     .min_size(Vec2::new(112.0, 28.0));
     if ui.add(btn).clicked() {
@@ -2766,7 +2773,11 @@ fn render_two_line_output_card(
 ) {
     card_frame(p).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(s.translation_title).strong().color(p.text_primary));
+            ui.label(
+                RichText::new(s.translation_title)
+                    .strong()
+                    .color(p.text_primary),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button(s.copy_text).clicked() {
                     ui.ctx().copy_text(text.trim().to_string());
@@ -2790,9 +2801,13 @@ fn render_two_line_output_card(
                         ui.vertical(|ui| {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(format!("{} {}", s.label_morse, morse.trim_end()))
-                                        .font(FontId::monospace(15.5))
-                                        .color(p.accent_amber),
+                                    RichText::new(format!(
+                                        "{} {}",
+                                        s.label_morse,
+                                        morse.trim_end()
+                                    ))
+                                    .font(FontId::monospace(15.5))
+                                    .color(p.accent_amber),
                                 )
                                 .selectable(true),
                             );
@@ -2843,10 +2858,8 @@ fn paint_morse_scope(
         Pos2::new(plot_rect.min.x, wave_rect.max.y),
         Pos2::new(plot_rect.max.x, wave_rect.max.y + h * 0.28),
     );
-    let morse_rect = Rect::from_min_max(
-        Pos2::new(plot_rect.min.x, pulse_rect.max.y),
-        plot_rect.max,
-    );
+    let morse_rect =
+        Rect::from_min_max(Pos2::new(plot_rect.min.x, pulse_rect.max.y), plot_rect.max);
 
     painter.line_segment(
         [
@@ -2875,7 +2888,10 @@ fn paint_morse_scope(
         let frac = 1.0 - (t / window_secs);
         let x = plot_rect.left() + frac * plot_rect.width();
         painter.line_segment(
-            [Pos2::new(x, plot_rect.top()), Pos2::new(x, plot_rect.bottom())],
+            [
+                Pos2::new(x, plot_rect.top()),
+                Pos2::new(x, plot_rect.bottom()),
+            ],
             Stroke::new(1.0_f32, p.grid),
         );
         let label = if t == 0.0 {
@@ -3121,11 +3137,7 @@ fn paint_morse_scope(
                 Pos2::new(cx + 5.0, plot_rect.top()),
                 Pos2::new(cx, plot_rect.top() + 8.0),
             ];
-            painter.add(egui::Shape::convex_polygon(
-                tri,
-                p.accent_red,
-                Stroke::NONE,
-            ));
+            painter.add(egui::Shape::convex_polygon(tri, p.accent_red, Stroke::NONE));
         }
     }
 }
@@ -3138,16 +3150,26 @@ fn format_time_secs(secs: f32) -> String {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn render_playback_spotlight(
-    ui: &mut egui::Ui,
-    synth: &SynthesizedMorse,
+struct PlaybackProgress {
     elapsed: f32,
     total: f32,
     is_playing: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn render_playback_spotlight(
+    ui: &mut egui::Ui,
+    synth: &SynthesizedMorse,
+    progress: PlaybackProgress,
     follow_playback: &mut bool,
     p: &UiPalette,
     s: &Strings,
 ) -> Option<f32> {
+    let PlaybackProgress {
+        elapsed,
+        total,
+        is_playing,
+    } = progress;
     let mut seek_to_secs: Option<f32> = None;
 
     let active_tone = synth
@@ -3208,12 +3230,8 @@ fn render_playback_spotlight(
         p.accent_amber.b(),
         if p.is_dark { 82 } else { 64 },
     );
-    let hover_tile_fill = Color32::from_rgba_unmultiplied(
-        p.hover_bg.r(),
-        p.hover_bg.g(),
-        p.hover_bg.b(),
-        80,
-    );
+    let hover_tile_fill =
+        Color32::from_rgba_unmultiplied(p.hover_bg.r(), p.hover_bg.g(), p.hover_bg.b(), 80);
     let sep_color = Color32::from_rgba_unmultiplied(
         p.text_muted.r(),
         p.text_muted.g(),
@@ -3322,8 +3340,7 @@ fn render_playback_spotlight(
                     let sym_y = rect.bottom() - 13.0;
                     let mut x = rect.center().x - code_w * 0.5;
                     for (s_idx, sym) in letter.code.chars().enumerate() {
-                        let is_sounding_sym =
-                            is_active_letter && active_symbol_pos == Some(s_idx);
+                        let is_sounding_sym = is_active_letter && active_symbol_pos == Some(s_idx);
                         let color = if is_sounding_sym {
                             p.accent_amber
                         } else if is_active_letter {
@@ -3336,11 +3353,7 @@ fn render_playback_spotlight(
                             let cx = x + dot_w * 0.5;
                             let r = if is_sounding_sym { 4.2 } else { 2.8 };
                             if is_sounding_sym {
-                                painter.circle_filled(
-                                    Pos2::new(cx, sym_y),
-                                    7.0,
-                                    active_glow_fill,
-                                );
+                                painter.circle_filled(Pos2::new(cx, sym_y), 7.0, active_glow_fill);
                             }
                             painter.circle_filled(Pos2::new(cx, sym_y), r, color);
                             x += dot_w + sym_gap;

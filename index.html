@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="referrer" content="no-referrer" />
   <meta name="description" content="Real-time Morse code audio decoder, visualizer, and MP3/WAV synthesizer built in pure Rust and WebAssembly." />
   <meta property="og:type" content="website" />
@@ -24,7 +24,9 @@
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
+      overscroll-behavior: none;
       background-color: #0d1016;
       color: #e9eef6;
       font-family: system-ui, -apple-system, Segoe UI, sans-serif;
@@ -35,6 +37,9 @@
       width: 100%;
       height: 100%;
       display: block;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
     }
     #loading_overlay {
       position: absolute;

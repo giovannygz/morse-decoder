@@ -47,6 +47,11 @@ pub struct WebAudioDevice {
     pub label: String,
 }
 
+/// Shared async result slots for browser media API callbacks.
+pub type WebDevicesSlot = Rc<RefCell<Option<Result<Vec<WebAudioDevice>, String>>>>;
+pub type WebCaptureSlot = Rc<RefCell<Option<Result<WebCaptureHandle, String>>>>;
+pub type WebFileSlot = Rc<RefCell<Option<Result<(String, Vec<u8>), String>>>>;
+
 /// Active browser audio playback handle using Web Audio API (`AudioBufferSourceNode`).
 pub struct WebAudioPlayer {
     audio_ctx: AudioContext,
@@ -88,9 +93,7 @@ impl WebAudioPlayer {
         let buffer = audio_ctx
             .create_buffer(1, slice.len() as u32, sample_rate as f32)
             .map_err(js_err_to_string)?;
-        buffer
-            .copy_to_channel(slice, 0)
-            .map_err(js_err_to_string)?;
+        buffer.copy_to_channel(slice, 0).map_err(js_err_to_string)?;
 
         let source = audio_ctx.create_buffer_source().map_err(js_err_to_string)?;
         source.set_buffer(Some(&buffer));
@@ -184,16 +187,13 @@ fn js_err_to_string(err: JsValue) -> String {
 }
 
 /// Enumerates browser audio input devices asynchronously via `navigator.mediaDevices.enumerateDevices()`.
-pub fn request_audio_devices(
-    out: Rc<RefCell<Option<Result<Vec<WebAudioDevice>, String>>>>,
-) {
+pub fn request_audio_devices(out: WebDevicesSlot) {
     wasm_bindgen_futures::spawn_local(async move {
         let result = async {
             let window = web_sys::window().ok_or("No hay objeto window disponible.")?;
-            let media_devices = window
-                .navigator()
-                .media_devices()
-                .map_err(|_| "Este navegador no expone navigator.mediaDevices (requiere HTTPS o localhost).")?;
+            let media_devices = window.navigator().media_devices().map_err(|_| {
+                "Este navegador no expone navigator.mediaDevices (requiere HTTPS o localhost)."
+            })?;
             let promise = media_devices
                 .enumerate_devices()
                 .map_err(js_err_to_string)?;
@@ -233,7 +233,7 @@ pub fn start_web_capture(
     device_id: Option<String>,
     device_label: String,
     sample_queue: Rc<RefCell<VecDeque<Vec<f32>>>>,
-    result_slot: Rc<RefCell<Option<Result<WebCaptureHandle, String>>>>,
+    result_slot: WebCaptureSlot,
 ) {
     wasm_bindgen_futures::spawn_local(async move {
         let result = async {
@@ -337,8 +337,8 @@ pub fn trigger_file_download(filename: &str, mime: &str, bytes: &[u8]) -> Result
 
     let bag = BlobPropertyBag::new();
     bag.set_type(mime);
-    let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &bag)
-        .map_err(js_err_to_string)?;
+    let blob =
+        Blob::new_with_u8_array_sequence_and_options(&parts, &bag).map_err(js_err_to_string)?;
     let url = Url::create_object_url_with_blob(&blob).map_err(js_err_to_string)?;
 
     let elem = document.create_element("a").map_err(js_err_to_string)?;
@@ -352,7 +352,7 @@ pub fn trigger_file_download(filename: &str, mime: &str, bytes: &[u8]) -> Result
 }
 
 /// Opens a browser file picker and reads the selected audio file into memory (capped at `MAX_AUDIO_BYTES`).
-pub fn trigger_file_open(slot: Rc<RefCell<Option<Result<(String, Vec<u8>), String>>>>) {
+pub fn trigger_file_open(slot: WebFileSlot) {
     let Some(window) = web_sys::window() else {
         *slot.borrow_mut() = Some(Err("No hay objeto window disponible.".to_string()));
         return;

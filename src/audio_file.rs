@@ -411,8 +411,8 @@ pub fn encode_morse_mp3_bytes(
 
     let (samples, morse) = synthesize_morse_samples(text, wpm, freq_hz, sample_rate, noise_amp)?;
     let settings = Settings::new(sample_rate, 1, Quality::Standard);
-    let mp3_bytes = encode(&settings, &samples)
-        .map_err(|e| anyhow::anyhow!("MP3 encoding error: {e:?}"))?;
+    let mp3_bytes =
+        encode(&settings, &samples).map_err(|e| anyhow::anyhow!("MP3 encoding error: {e:?}"))?;
 
     Ok((mp3_bytes, morse))
 }

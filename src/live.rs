@@ -187,7 +187,11 @@ impl TwoLineDisplay {
 }
 
 fn format_meter(tracker: &ToneTracker, decoder: &LiveTimingDecoder) -> String {
-    let badge = if tracker.in_tone() { "[TONO]" } else { "[    ]" };
+    let badge = if tracker.in_tone() {
+        "[TONO]"
+    } else {
+        "[    ]"
+    };
     format!(
         "{badge} freq: {:>4.0} Hz | nivel: {:.3} | ruido: {:.3} | WPM: {:.1}",
         tracker.locked_freq(),
@@ -279,22 +283,30 @@ pub fn start_input_capture(device_name: Option<&str>) -> Result<LiveCapture> {
         SampleFormat::F32 => {
             build_input_stream::<f32, _>(&device, &stream_cfg, channels, tx, |s| s)?
         }
-        SampleFormat::I16 => build_input_stream::<i16, _>(&device, &stream_cfg, channels, tx, |s| {
-            s as f32 / i16::MAX as f32
-        })?,
-        SampleFormat::U16 => build_input_stream::<u16, _>(&device, &stream_cfg, channels, tx, |s| {
-            (s as f32 / u16::MAX as f32) * 2.0 - 1.0
-        })?,
-        SampleFormat::I32 => build_input_stream::<i32, _>(&device, &stream_cfg, channels, tx, |s| {
-            s as f32 / i32::MAX as f32
-        })?,
+        SampleFormat::I16 => {
+            build_input_stream::<i16, _>(&device, &stream_cfg, channels, tx, |s| {
+                s as f32 / i16::MAX as f32
+            })?
+        }
+        SampleFormat::U16 => {
+            build_input_stream::<u16, _>(&device, &stream_cfg, channels, tx, |s| {
+                (s as f32 / u16::MAX as f32) * 2.0 - 1.0
+            })?
+        }
+        SampleFormat::I32 => {
+            build_input_stream::<i32, _>(&device, &stream_cfg, channels, tx, |s| {
+                s as f32 / i32::MAX as f32
+            })?
+        }
         SampleFormat::U8 => build_input_stream::<u8, _>(&device, &stream_cfg, channels, tx, |s| {
             (s as f32 / u8::MAX as f32) * 2.0 - 1.0
         })?,
         other => bail!("Unsupported sample format: {other:?}"),
     };
 
-    stream.play().context("Failed to start audio input stream")?;
+    stream
+        .play()
+        .context("Failed to start audio input stream")?;
 
     Ok(LiveCapture {
         _stream: stream,
@@ -445,7 +457,9 @@ impl NativeAudioPlayer {
             other => bail!("Unsupported output sample format: {other:?}"),
         };
 
-        stream.play().context("Failed to start audio output stream")?;
+        stream
+            .play()
+            .context("Failed to start audio output stream")?;
 
         Ok(Self {
             _stream: stream,

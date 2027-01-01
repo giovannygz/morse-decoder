@@ -5,13 +5,13 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use hound::{SampleFormat, WavSpec, WavWriter};
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::audio::sample::Sample;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 use crate::morse::{encode_char, normalize_char};
 
@@ -27,7 +27,7 @@ pub struct AudioData {
 }
 
 fn decode_media_stream(
-    mss: MediaSourceStream,
+    mss: MediaSourceStream<'_>,
     ext_hint: Option<&str>,
     label: &str,
 ) -> Result<AudioData> {
@@ -36,35 +36,49 @@ fn decode_media_stream(
         hint.with_extension(ext);
     }
 
-    let probed = symphonia::default::get_probe()
-        .format(
+    let mut format = symphonia::default::get_probe()
+        .probe(
             &hint,
             mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .with_context(|| format!("Unsupported or invalid audio format: '{label}'"))?;
 
-    let mut format = probed.format;
     let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .default_track(TrackType::Audio)
+        .or_else(|| {
+            format
+                .tracks()
+                .iter()
+                .find(|t| t.codec_params.as_ref().and_then(|cp| cp.audio()).is_some())
+        })
         .with_context(|| format!("No decodable audio track found in '{label}'"))?;
 
     let track_id = track.id;
+    let audio_params = track
+        .codec_params
+        .as_ref()
+        .and_then(|cp| cp.audio())
+        .with_context(|| format!("Track {track_id} in '{label}' has no audio codec parameters"))?;
+
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make_audio_decoder(audio_params, &AudioDecoderOptions::default())
         .with_context(|| "Failed to initialize audio codec decoder")?;
 
-    let mut sample_rate = track.codec_params.sample_rate.unwrap_or(0);
-    let mut channels = track.codec_params.channels.map(|c| c.count()).unwrap_or(0);
+    let mut sample_rate = audio_params.sample_rate.unwrap_or(0);
+    let mut channels = audio_params
+        .channels
+        .as_ref()
+        .map(|c| c.count())
+        .unwrap_or(0);
     let mut mono_samples: Vec<f32> = Vec::new();
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    let mut interleaved: Vec<f32> = Vec::new();
 
     loop {
         let packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => break,
             Err(SymphoniaError::IoError(ref err)) if err.kind() == ErrorKind::UnexpectedEof => {
                 break;
             }
@@ -77,7 +91,7 @@ fn decode_media_stream(
             }
         };
 
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
 
@@ -92,26 +106,17 @@ fn decode_media_stream(
             }
         };
 
-        let spec = *decoded.spec();
+        let spec = decoded.spec();
         if sample_rate == 0 {
-            sample_rate = spec.rate;
+            sample_rate = spec.rate();
         }
-        let ch_count = spec.channels.count().max(1);
+        let ch_count = spec.channels().count().max(1);
         if channels == 0 {
             channels = ch_count;
         }
 
-        let needs_new_buf = match &sample_buf {
-            Some(buf) => buf.capacity() < decoded.capacity(),
-            None => true,
-        };
-        if needs_new_buf {
-            sample_buf = Some(SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
-        }
-
-        let buf = sample_buf.as_mut().unwrap();
-        buf.copy_interleaved_ref(decoded);
-        let interleaved = buf.samples();
+        interleaved.resize(decoded.samples_interleaved(), f32::MID);
+        decoded.copy_to_slice_interleaved(&mut interleaved);
 
         for frame in interleaved.chunks(ch_count) {
             let sum: f32 = frame.iter().copied().sum();

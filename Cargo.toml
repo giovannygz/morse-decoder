@@ -7,7 +7,7 @@ description = "Desktop, CLI, and WebAssembly Morse code decoder and generator wi
 
 [dependencies]
 anyhow = "1"
-eframe = "0.31"
+eframe = "0.38"
 hound = "3.5"
 sori-mp3-enc = "0.3"
 symphonia = { version = "0.5", features = [

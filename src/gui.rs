@@ -2480,7 +2480,7 @@ impl MorseGuiApp {
         }
     }
 
-    fn handle_dropped_file(&mut self, file: egui::DroppedFile) {
+    fn handle_dropped_file(&mut self, file: egui::DroppedFileHandle) {
         self.tab = ActiveTab::File;
         self.file_player = None;
         self.file_playhead_secs = 0.0;
@@ -2488,59 +2488,75 @@ impl MorseGuiApp {
 
         #[cfg(target_arch = "wasm32")]
         {
-            if let Some(bytes) = file.bytes {
-                if bytes.len() > MAX_AUDIO_BYTES {
-                    let msg = format!(
-                        "Audio file exceeds maximum allowed size ({} MB)",
-                        MAX_AUDIO_BYTES / (1024 * 1024)
-                    );
-                    self.file_status = Some((msg, true));
-                    return;
-                }
-                let name = if file.name.is_empty() {
-                    "audio".to_string()
-                } else {
-                    file.name
+            let name = file
+                .path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "audio".to_string());
+            self.file_display_name = Some(name.clone());
+            let slot = Rc::clone(&self.web_file_slot);
+            wasm_bindgen_futures::spawn_local(async move {
+                let res = match file.bytes_async().await {
+                    Ok(bytes) => {
+                        if bytes.len() > MAX_AUDIO_BYTES {
+                            Err(format!(
+                                "Audio file exceeds maximum allowed size ({} MB)",
+                                MAX_AUDIO_BYTES / (1024 * 1024)
+                            ))
+                        } else {
+                            Ok((name, bytes))
+                        }
+                    }
+                    Err(err) => Err(format!(
+                        "No se pudieron leer los datos del archivo soltado: {err}"
+                    )),
                 };
-                self.file_display_name = Some(name.clone());
-                self.web_file_data = Some((name, bytes.to_vec()));
-                self.decode_selected_file();
-            } else {
-                self.file_status = Some((
-                    "No se pudieron leer los datos del archivo soltado.".to_string(),
-                    true,
-                ));
-            }
+                *slot.borrow_mut() = Some(res);
+            });
         }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Some(path) = file.path {
+            let path = file.path().to_path_buf();
+            if path.exists() {
                 self.file_display_name = Some(path.display().to_string());
                 self.file_path = Some(path);
                 self.decode_selected_file();
-            } else if let Some(bytes) = file.bytes {
-                if bytes.len() > MAX_AUDIO_BYTES {
-                    let msg = format!(
-                        "Audio file exceeds maximum allowed size ({} MB)",
-                        MAX_AUDIO_BYTES / (1024 * 1024)
-                    );
-                    self.file_status = Some((msg, true));
-                    return;
-                }
-                let name = if file.name.is_empty() {
-                    "audio".to_string()
-                } else {
-                    file.name
-                };
-                let ext = name.rsplit('.').next();
-                match load_audio_bytes(bytes.to_vec(), ext) {
-                    Ok(audio) => {
-                        self.file_display_name = Some(name.clone());
-                        self.process_loaded_audio(name, audio);
+            } else {
+                match file.bytes() {
+                    Ok(bytes) => {
+                        if bytes.len() > MAX_AUDIO_BYTES {
+                            let msg = format!(
+                                "Audio file exceeds maximum allowed size ({} MB)",
+                                MAX_AUDIO_BYTES / (1024 * 1024)
+                            );
+                            self.file_status = Some((msg, true));
+                            return;
+                        }
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| "audio".to_string());
+                        let ext = name.rsplit('.').next();
+                        match load_audio_bytes(bytes, ext) {
+                            Ok(audio) => {
+                                self.file_display_name = Some(name.clone());
+                                self.process_loaded_audio(name, audio);
+                            }
+                            Err(err) => {
+                                self.file_status = Some((format!("{err}"), true));
+                            }
+                        }
                     }
                     Err(err) => {
-                        self.file_status = Some((format!("{err}"), true));
+                        self.file_status = Some((
+                            format!("No se pudieron leer los datos del archivo soltado: {err}"),
+                            true,
+                        ));
                     }
                 }
             }
@@ -2924,7 +2940,8 @@ impl MorseGuiApp {
 }
 
 impl eframe::App for MorseGuiApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         // Handle files dropped onto the window from OS / browser.
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if let Some(file) = dropped.into_iter().next() {
@@ -2992,9 +3009,9 @@ impl eframe::App for MorseGuiApp {
 
         let p = self.palette();
         let s = self.strings();
-        let is_mobile = ctx.screen_rect().width() < MOBILE_BREAKPOINT;
+        let is_mobile = ctx.content_rect().width() < MOBILE_BREAKPOINT;
 
-        egui::TopBottomPanel::top("top_nav_bar")
+        egui::Panel::top("top_nav_bar")
             .frame(
                 Frame::new()
                     .fill(p.panel_bg)
@@ -3005,15 +3022,15 @@ impl eframe::App for MorseGuiApp {
                         Margin::symmetric(16, 10)
                     }),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 self.render_top_bar(ui, &p, s, is_mobile);
             });
 
         if is_mobile {
-            let mobile_content_w = (ctx.screen_rect().width() - 16.0).max(200.0);
+            let mobile_content_w = (ctx.content_rect().width() - 16.0).max(200.0);
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(p.bg).inner_margin(Margin::same(8)))
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     ScrollArea::vertical()
                         .id_salt("mobile_main_scroll")
                         .auto_shrink([false, false])
@@ -3057,14 +3074,14 @@ impl eframe::App for MorseGuiApp {
             // Reserve the bottom 2-line output panel BEFORE CentralPanel so it never clips.
             match self.tab {
                 ActiveTab::Live => {
-                    egui::TopBottomPanel::bottom("two_line_output_panel")
+                    egui::Panel::bottom("two_line_output_panel")
                         .frame(Frame::new().fill(p.bg).inner_margin(Margin {
                             left: 14,
                             right: 14,
                             top: 0,
                             bottom: 12,
                         }))
-                        .show(ctx, |ui| {
+                        .show(ui, |ui| {
                             render_two_line_output_card(
                                 ui,
                                 &self.live_morse,
@@ -3077,14 +3094,14 @@ impl eframe::App for MorseGuiApp {
                 }
                 ActiveTab::File => {
                     if let Some(view) = &self.file_result {
-                        egui::TopBottomPanel::bottom("two_line_output_panel")
+                        egui::Panel::bottom("two_line_output_panel")
                             .frame(Frame::new().fill(p.bg).inner_margin(Margin {
                                 left: 14,
                                 right: 14,
                                 top: 0,
                                 bottom: 12,
                             }))
-                            .show(ctx, |ui| {
+                            .show(ui, |ui| {
                                 render_two_line_output_card(
                                     ui,
                                     &view.morse,
@@ -3101,7 +3118,7 @@ impl eframe::App for MorseGuiApp {
 
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(p.bg).inner_margin(Margin::same(14)))
-                .show(ctx, |ui| match self.tab {
+                .show(ui, |ui| match self.tab {
                     ActiveTab::Live => self.render_live_tab(ui, &p, s, false),
                     ActiveTab::Generate => self.render_generate_tab(ui, &p, s, false),
                     ActiveTab::File => self.render_file_tab(ui, &p, s, false),
@@ -3111,7 +3128,7 @@ impl eframe::App for MorseGuiApp {
         // Translucent drop-zone overlay when dragging audio files over the window.
         let hovered_files = ctx.input(|i| i.raw.hovered_files.clone());
         if !hovered_files.is_empty() {
-            let screen_rect = ctx.screen_rect();
+            let screen_rect = ctx.content_rect();
             let overlay_bg = if p.is_dark {
                 Color32::from_rgba_unmultiplied(13, 16, 22, 210)
             } else {
@@ -3132,10 +3149,10 @@ impl eframe::App for MorseGuiApp {
                     })
             });
 
-            egui::Area::new(egui::Id::new("drop_file_overlay"))
+            egui::Area::new(egui::Id::unique("drop_file_overlay"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(screen_rect.min)
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     let (rect, _) = ui.allocate_exact_size(screen_rect.size(), Sense::hover());
                     let painter = ui.painter();
                     painter.rect_filled(rect, CornerRadius::ZERO, overlay_bg);
@@ -3832,7 +3849,10 @@ fn render_playback_spotlight(
             if !scroll_region.contains(pos) {
                 return false;
             }
-            let wheel = i.raw_scroll_delta.y.abs() > 0.1 || i.smooth_scroll_delta.y.abs() > 0.1;
+            let wheel = i.smooth_scroll_delta.y.abs() > 0.1
+                || i.events.iter().any(
+                    |e| matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y.abs() > 0.1),
+                );
             let on_scrollbar = pos.x >= scroll_region.right() - 22.0
                 && (i.pointer.primary_pressed() || i.pointer.primary_down());
             let drag_scroll = i.pointer.primary_down() && i.pointer.delta().y.abs() > 1.5;

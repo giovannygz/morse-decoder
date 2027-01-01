@@ -46,7 +46,10 @@ pub fn list_input_devices() -> Result<Vec<String>> {
         .context("Failed to enumerate audio input devices")?;
     let mut names = Vec::new();
     for dev in devices {
-        let name = dev.name().unwrap_or_else(|_| "Unknown device".to_string());
+        let name = dev
+            .description()
+            .map(|d| d.name().to_string())
+            .unwrap_or_else(|_| "Unknown device".to_string());
         names.push(name);
     }
     Ok(names)
@@ -215,7 +218,7 @@ where
     let err_fn = |err| eprintln!("Audio input stream error: {err}");
     let stream = device
         .build_input_stream(
-            config,
+            *config,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
                 let mut mono = Vec::with_capacity(data.len() / channels.max(1));
                 for frame in data.chunks(channels.max(1)) {
@@ -251,7 +254,10 @@ pub fn start_input_capture(device_name: Option<&str>) -> Result<LiveCapture> {
                 .input_devices()
                 .context("Failed to enumerate input devices")?
             {
-                let name = dev.name().unwrap_or_default();
+                let name = dev
+                    .description()
+                    .map(|d| d.name().to_string())
+                    .unwrap_or_default();
                 if name.to_lowercase().contains(&lower) {
                     found = Some(dev);
                     break;
@@ -269,13 +275,16 @@ pub fn start_input_capture(device_name: Option<&str>) -> Result<LiveCapture> {
             .context("No default audio input device found")?,
     };
 
-    let dev_name = device.name().unwrap_or_else(|_| "Unknown".to_string());
+    let dev_name = device
+        .description()
+        .map(|d| d.name().to_string())
+        .unwrap_or_else(|_| "Unknown".to_string());
     let supported_cfg = device
         .default_input_config()
         .context("Failed to get default input stream configuration")?;
     let sample_format = supported_cfg.sample_format();
     let stream_cfg: StreamConfig = supported_cfg.into();
-    let sample_rate = stream_cfg.sample_rate.0;
+    let sample_rate = stream_cfg.sample_rate;
     let channels = stream_cfg.channels as usize;
 
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
@@ -344,7 +353,7 @@ where
 
     let stream = device
         .build_output_stream(
-            cfg,
+            *cfg,
             move |data: &mut [T], _| {
                 let ch = out_channels.max(1);
                 for frame in data.chunks_mut(ch) {
@@ -403,7 +412,7 @@ impl NativeAudioPlayer {
             .context("Failed to get default output stream configuration")?;
         let sample_format = supported_cfg.sample_format();
         let stream_cfg: StreamConfig = supported_cfg.into();
-        let out_sr = stream_cfg.sample_rate.0 as f64;
+        let out_sr = stream_cfg.sample_rate as f64;
         let out_channels = stream_cfg.channels as usize;
         let finished = Arc::new(AtomicBool::new(false));
         let in_sr = sample_rate as f64;

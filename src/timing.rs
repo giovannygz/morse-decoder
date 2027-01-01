@@ -171,10 +171,7 @@ fn estimate_timing(
 
     // Single-symbol case (e.g., all dots "EEE" or all dashes "OOO"/"TTT").
     let mean_on: f32 = on_durations.iter().sum::<f32>() / on_durations.len() as f32;
-    let min_off = off_durations
-        .iter()
-        .copied()
-        .min_by(|a, b| a.total_cmp(b));
+    let min_off = off_durations.iter().copied().min_by(|a, b| a.total_cmp(b));
 
     let unit_ms = match min_off {
         Some(gap) if gap > 0.0 => {
@@ -228,17 +225,16 @@ pub fn decode_segments(segments: &[Segment], fixed_wpm: Option<f32>) -> DecodeRe
     let mut text = String::new();
     let mut morse_words: Vec<Vec<String>> = vec![Vec::new()];
 
-    let flush_symbol =
-        |sym: &mut String, out_text: &mut String, words: &mut Vec<Vec<String>>| {
-            if sym.is_empty() {
-                return;
-            }
-            out_text.push(decode_symbol(sym));
-            if let Some(w) = words.last_mut() {
-                w.push(sym.clone());
-            }
-            sym.clear();
-        };
+    let flush_symbol = |sym: &mut String, out_text: &mut String, words: &mut Vec<Vec<String>>| {
+        if sym.is_empty() {
+            return;
+        }
+        out_text.push(decode_symbol(sym));
+        if let Some(w) = words.last_mut() {
+            w.push(sym.clone());
+        }
+        sym.clear();
+    };
 
     for seg in segments {
         if seg.is_tone {
@@ -370,7 +366,9 @@ impl LiveTimingDecoder {
 
         let vals: Vec<f32> = self.recent_on_ms.iter().copied().collect();
         let (low_center, high_center) = two_means(&vals);
-        if low_center > 0.0 && high_center / low_center >= 1.65 && (high_center - low_center) >= 20.0
+        if low_center > 0.0
+            && high_center / low_center >= 1.65
+            && (high_center - low_center) >= 20.0
         {
             let offs: Vec<f32> = self.recent_off_ms.iter().copied().collect();
             let (est_unit, est_bias) = compute_unit_and_bias(low_center, high_center, &offs);
@@ -386,8 +384,7 @@ impl LiveTimingDecoder {
                 let cutoff = self.dot_dash_cutoff();
                 self.current_symbol.clear();
                 for &d in &self.current_durations {
-                    self.current_symbol
-                        .push(if d < cutoff { '.' } else { '-' });
+                    self.current_symbol.push(if d < cutoff { '.' } else { '-' });
                 }
             } else if self.speed_locked {
                 self.unit_ms = self.unit_ms * 0.7 + est_unit * 0.3;

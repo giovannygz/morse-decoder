@@ -145,7 +145,10 @@ mod tests {
         assert_eq!(encode_char('í'), Some(".."));
         assert_eq!(encode_char('ó'), Some("---"));
         assert_eq!(encode_char('ü'), Some("..-"));
-        assert_eq!(encode_text("Hola niño"), ".... --- .-.. .- / -. .. --.-- ---");
+        assert_eq!(
+            encode_text("Hola niño"),
+            ".... --- .-.. .- / -. .. --.-- ---"
+        );
     }
 
     #[test]

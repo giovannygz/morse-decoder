@@ -6,7 +6,10 @@ use morse_decoder::dsp::{envelope_to_segments, extract_envelope, ToneTracker};
 use morse_decoder::timing::{decode_segments, LiveEvent, LiveTimingDecoder};
 
 fn temp_wav_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("morse_decoder_test_{name}_{}.wav", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "morse_decoder_test_{name}_{}.wav",
+        std::process::id()
+    ))
 }
 
 fn decode_generated(name: &str, text: &str, wpm: f32, freq: f32, noise: f32) -> String {
@@ -68,8 +71,7 @@ fn decodes_all_dots_and_all_dashes() {
 #[test]
 fn live_decoder_streams_hello_world_123() {
     let path = temp_wav_path("live_stream");
-    generate_morse_wav(&path, "HELLO WORLD 123", 20.0, 700.0, 44100, 0.0)
-        .expect("generate wav");
+    generate_morse_wav(&path, "HELLO WORLD 123", 20.0, 700.0, 44100, 0.0).expect("generate wav");
     let audio = load_audio_file(&path).expect("load wav");
     let _ = fs::remove_file(&path);
 

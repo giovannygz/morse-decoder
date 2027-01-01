@@ -2,10 +2,17 @@
 
 <div align="center">
 
+  [![CI][ci-shield]][ci-url]
   [![Deploy to GitHub Pages][deploy-shield]][deploy-url]
   [![License: GPL-3.0][license-shield]][license-url]
   [![Rust][rust-shield]][rust-url]
   [![WebAssembly][wasm-shield]][wasm-url]
+
+  <br />
+  <br />
+  <a href="https://giovannygz.github.io/morse-decoder/">
+    <img src="assets/social-preview.png" alt="Morse Decoder Studio" width="760" />
+  </a>
 
   <h1 align="center">Morse Decoder Studio</h1>
 
@@ -174,6 +181,7 @@ Generate a Morse audio file (MP3 or WAV depending on extension):
 - **100% client-side in WebAssembly:** audio files, microphone streams, and generated MP3/WAV exports are processed locally in your browser and never uploaded to any server.
 - **No external runtime dependencies:** the bundled `dist/` output loads zero third-party scripts, fonts, or CDNs.
 - **Memory safety:** `MAX_AUDIO_BYTES` caps uploaded audio at 100 MB, and the WASM build compiles with zero `unsafe` code in application sources (`sori-mp3-enc` enforces `#![forbid(unsafe_code)]`).
+- See [`SECURITY.md`](SECURITY.md) for how to report security vulnerabilities privately.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -185,6 +193,10 @@ Run all unit and integration tests (including round-trip MP3 encoding/decoding a
 cargo test
 ```
 
+## Contributing
+
+Contributions are welcome! Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) for our GitFlow workflow (`feature/*` → `develop` → `main`) and local verification commands.
+
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## License
@@ -194,6 +206,8 @@ Distributed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**. See 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- Markdown link & image definitions -->
+[ci-shield]: https://github.com/giovannygz/morse-decoder/actions/workflows/ci.yml/badge.svg
+[ci-url]: https://github.com/giovannygz/morse-decoder/actions/workflows/ci.yml
 [deploy-shield]: https://github.com/giovannygz/morse-decoder/actions/workflows/deploy.yml/badge.svg
 [deploy-url]: https://github.com/giovannygz/morse-decoder/actions/workflows/deploy.yml
 [license-shield]: https://img.shields.io/badge/License-GPL--3.0-blue.svg

@@ -159,9 +159,7 @@ pub fn detect_dominant_frequency(samples: &[f32], sample_rate: u32) -> Option<f3
     score_vals.sort_by(|a, b| a.total_cmp(b));
     let median_bg = percentile(&score_vals, 0.50).max(1e-6);
 
-    let (best_freq, best_score) = freq_scores
-        .into_iter()
-        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let (best_freq, best_score) = freq_scores.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
 
     if best_score / median_bg < 1.5 && best_score < 0.01 {
         return None;

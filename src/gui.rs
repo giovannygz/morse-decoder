@@ -37,6 +37,7 @@ const MAX_HISTORY_SECONDS: f32 = 60.0;
 const MIN_WINDOW_SECONDS: f32 = 5.0;
 const DEFAULT_WINDOW_SECONDS: f32 = 30.0;
 const GEN_DEBOUNCE_SECS: f64 = 0.45;
+const MOBILE_BREAKPOINT: f32 = 760.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -50,11 +51,15 @@ enum Language {
 struct Strings {
     tab_live: &'static str,
     tab_generate: &'static str,
+    tab_generate_short: &'static str,
     tab_file: &'static str,
+    tab_file_short: &'static str,
     status_live: &'static str,
     status_idle: &'static str,
     theme_to_light: &'static str,
     theme_to_dark: &'static str,
+    theme_short_light: &'static str,
+    theme_short_dark: &'static str,
 
     audio_input: &'static str,
     no_devices: &'static str,
@@ -155,11 +160,15 @@ impl Strings {
 const STRINGS_ES: Strings = Strings {
     tab_live: "En Vivo",
     tab_generate: "Texto a Morse (MP3)",
+    tab_generate_short: "Texto a Morse",
     tab_file: "Archivo de Audio",
+    tab_file_short: "Archivo",
     status_live: "● EN VIVO",
     status_idle: "○ INACTIVO",
     theme_to_light: "Tema: Claro",
     theme_to_dark: "Tema: Oscuro",
+    theme_short_light: "Claro",
+    theme_short_dark: "Oscuro",
 
     audio_input: "Entrada de audio:",
     no_devices: "Sin dispositivos",
@@ -251,11 +260,15 @@ const STRINGS_ES: Strings = Strings {
 const STRINGS_EN: Strings = Strings {
     tab_live: "Live",
     tab_generate: "Text to Morse (MP3)",
+    tab_generate_short: "Text to Morse",
     tab_file: "Audio File",
+    tab_file_short: "Audio File",
     status_live: "● LIVE",
     status_idle: "○ IDLE",
     theme_to_light: "Theme: Light",
     theme_to_dark: "Theme: Dark",
+    theme_short_light: "Light",
+    theme_short_dark: "Dark",
 
     audio_input: "Audio input:",
     no_devices: "No devices",
@@ -745,7 +758,7 @@ impl MorseGuiApp {
         #[cfg(target_arch = "wasm32")]
         let web_devices_slot = Rc::new(RefCell::new(None));
         #[cfg(target_arch = "wasm32")]
-        request_audio_devices(Rc::clone(&web_devices_slot));
+        request_audio_devices(Rc::clone(&web_devices_slot), lang == Language::Es);
 
         let initial_text = if lang == Language::En {
             "HELLO WORLD SOS"
@@ -955,7 +968,7 @@ impl MorseGuiApp {
         #[cfg(target_arch = "wasm32")]
         {
             self.live_status = Some((self.strings().msg_searching_devices.to_string(), false));
-            request_audio_devices(Rc::clone(&self.web_devices_slot));
+            request_audio_devices(Rc::clone(&self.web_devices_slot), self.lang == Language::Es);
         }
     }
 
@@ -1200,7 +1213,10 @@ impl MorseGuiApp {
                     let label = handle.device_label.clone();
                     self.init_live_pipeline(sr, &label, 1);
                     self.web_capture = Some(handle);
-                    request_audio_devices(Rc::clone(&self.web_devices_slot));
+                    request_audio_devices(
+                        Rc::clone(&self.web_devices_slot),
+                        self.lang == Language::Es,
+                    );
                 }
                 Err(err) => {
                     self.live_status = Some((err, true));
@@ -1329,7 +1345,148 @@ impl MorseGuiApp {
         }
     }
 
-    fn render_top_bar(&mut self, ui: &mut egui::Ui, p: &UiPalette, s: &Strings) {
+    fn render_top_bar(&mut self, ui: &mut egui::Ui, p: &UiPalette, s: &Strings, is_mobile: bool) {
+        if is_mobile {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.label(
+                        RichText::new("MORSE DECODER")
+                            .size(15.5)
+                            .strong()
+                            .color(p.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("STUDIO")
+                            .size(9.5)
+                            .strong()
+                            .color(p.accent_cyan),
+                    );
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let is_live = self.is_capturing();
+                        let (label, color) = if is_live {
+                            (s.status_live, p.accent_green)
+                        } else {
+                            (s.status_idle, p.text_muted)
+                        };
+                        Frame::new()
+                            .fill(if is_live { p.live_pill_bg } else { p.card_bg })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if is_live { p.accent_green } else { p.border },
+                            ))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::symmetric(6, 3))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(label).size(10.0).strong().color(color));
+                            });
+
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let toggle_lbl = if self.dark_mode {
+                                s.theme_short_light
+                            } else {
+                                s.theme_short_dark
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(toggle_lbl).size(10.5).color(p.text_primary),
+                                    )
+                                    .min_size(Vec2::new(44.0, 24.0)),
+                                )
+                                .clicked()
+                            {
+                                self.dark_mode = !self.dark_mode;
+                                storage_set(
+                                    STORAGE_KEY_THEME,
+                                    if self.dark_mode { "dark" } else { "light" },
+                                );
+                                let new_palette = self.palette();
+                                apply_theme(ui.ctx(), &new_palette);
+                            }
+
+                            let en_selected = self.lang == Language::En;
+                            let es_selected = self.lang == Language::Es;
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("EN").size(10.5).strong().color(
+                                            if en_selected {
+                                                p.on_accent_text
+                                            } else {
+                                                p.text_primary
+                                            },
+                                        ),
+                                    )
+                                    .fill(if en_selected {
+                                        p.accent_cyan
+                                    } else {
+                                        p.input_bg
+                                    })
+                                    .min_size(Vec2::new(28.0, 24.0)),
+                                )
+                                .clicked()
+                            {
+                                self.lang = Language::En;
+                                storage_set(STORAGE_KEY_LANG, "en");
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("ES").size(10.5).strong().color(
+                                            if es_selected {
+                                                p.on_accent_text
+                                            } else {
+                                                p.text_primary
+                                            },
+                                        ),
+                                    )
+                                    .fill(if es_selected {
+                                        p.accent_cyan
+                                    } else {
+                                        p.input_bg
+                                    })
+                                    .min_size(Vec2::new(28.0, 24.0)),
+                                )
+                                .clicked()
+                            {
+                                self.lang = Language::Es;
+                                storage_set(STORAGE_KEY_LANG, "es");
+                            }
+                        }
+                    });
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let tab_w = ((ui.available_width() - 12.0) / 3.0).max(80.0);
+                    let tab_size = Vec2::new(tab_w, 32.0);
+                    tab_button_sized(ui, &mut self.tab, ActiveTab::Live, s.tab_live, p, tab_size);
+                    tab_button_sized(
+                        ui,
+                        &mut self.tab,
+                        ActiveTab::Generate,
+                        s.tab_generate_short,
+                        p,
+                        tab_size,
+                    );
+                    tab_button_sized(
+                        ui,
+                        &mut self.tab,
+                        ActiveTab::File,
+                        s.tab_file_short,
+                        p,
+                        tab_size,
+                    );
+                });
+            });
+            return;
+        }
+
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new("MORSE DECODER")
@@ -1444,33 +1601,59 @@ impl MorseGuiApp {
         });
     }
 
-    fn render_live_tab(&mut self, ui: &mut egui::Ui, p: &UiPalette, s: &Strings) {
+    fn render_live_tab(&mut self, ui: &mut egui::Ui, p: &UiPalette, s: &Strings, is_mobile: bool) {
         // Device & playback controls card
         card_frame(p).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
+            let selected_label = self
+                .selected_device_idx
+                .and_then(|i| self.devices.get(i))
+                .cloned()
+                .unwrap_or_else(|| s.no_devices.to_string());
+            let is_live = self.is_capturing();
+            let prev_idx = self.selected_device_idx;
+
+            if is_mobile {
+                let card_w = ui.available_width();
+                ui.set_max_width(card_w);
                 ui.label(RichText::new(s.audio_input).color(p.text_muted).strong());
-
-                let selected_label = self
-                    .selected_device_idx
-                    .and_then(|i| self.devices.get(i))
-                    .cloned()
-                    .unwrap_or_else(|| s.no_devices.to_string());
-
-                let is_live = self.is_capturing();
-                let prev_idx = self.selected_device_idx;
-                ui.add_enabled_ui(!is_live, |ui| {
-                    egui::ComboBox::from_id_salt("live_device_combo")
-                        .width(300.0)
-                        .selected_text(&selected_label)
-                        .show_ui(ui, |ui| {
-                            for (i, name) in self.devices.iter().enumerate() {
-                                ui.selectable_value(&mut self.selected_device_idx, Some(i), name);
-                            }
-                        });
-                    if ui.button(s.refresh).clicked() {
-                        self.refresh_devices();
-                    }
+                ui.horizontal(|ui| {
+                    let combo_w = (ui.available_width() - 88.0).clamp(120.0, 280.0);
+                    let display_label = if selected_label.chars().count() > 26 {
+                        let mut truncated: String = selected_label.chars().take(23).collect();
+                        truncated.push_str("...");
+                        truncated
+                    } else {
+                        selected_label.clone()
+                    };
+                    ui.add_enabled_ui(!is_live, |ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(combo_w, 28.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.set_max_width(combo_w);
+                                egui::ComboBox::from_id_salt("live_device_combo")
+                                    .width(combo_w)
+                                    .truncate()
+                                    .selected_text(&display_label)
+                                    .show_ui(ui, |ui| {
+                                        for (i, name) in self.devices.iter().enumerate() {
+                                            ui.selectable_value(
+                                                &mut self.selected_device_idx,
+                                                Some(i),
+                                                name,
+                                            );
+                                        }
+                                    });
+                            },
+                        );
+                        if ui
+                            .add(egui::Button::new(s.refresh).min_size(Vec2::new(72.0, 28.0)))
+                            .clicked()
+                        {
+                            self.refresh_devices();
+                        }
+                    });
                 });
                 #[cfg(target_arch = "wasm32")]
                 if self.selected_device_idx != prev_idx {
@@ -1479,117 +1662,241 @@ impl MorseGuiApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 let _ = prev_idx;
 
-                ui.add_space(10.0);
-                if is_live {
-                    let stop_btn =
-                        egui::Button::new(RichText::new(s.stop).strong().color(Color32::WHITE))
-                            .fill(p.stop_btn_bg)
-                            .min_size(Vec2::new(108.0, 28.0));
-                    if ui.add(stop_btn).clicked() {
-                        self.stop_live();
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if is_live {
+                        let stop_btn =
+                            egui::Button::new(RichText::new(s.stop).strong().color(Color32::WHITE))
+                                .fill(p.stop_btn_bg)
+                                .min_size(Vec2::new(132.0, 34.0));
+                        if ui.add(stop_btn).clicked() {
+                            self.stop_live();
+                        }
+                    } else {
+                        let start_btn = egui::Button::new(
+                            RichText::new(s.start_live).strong().color(p.on_accent_text),
+                        )
+                        .fill(p.accent_green)
+                        .min_size(Vec2::new(132.0, 34.0));
+                        if ui
+                            .add_enabled(!self.devices.is_empty(), start_btn)
+                            .clicked()
+                        {
+                            self.start_live();
+                        }
                     }
-                } else {
-                    let start_btn = egui::Button::new(
-                        RichText::new(s.start_live).strong().color(p.on_accent_text),
-                    )
-                    .fill(p.accent_green)
-                    .min_size(Vec2::new(136.0, 28.0));
                     if ui
-                        .add_enabled(!self.devices.is_empty(), start_btn)
+                        .add(egui::Button::new(s.clear).min_size(Vec2::new(74.0, 34.0)))
                         .clicked()
                     {
-                        self.start_live();
-                    }
-                }
-
-                if ui.button(s.clear).clicked() {
-                    self.clear_live();
-                }
-            });
-
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                let is_live = self.is_capturing();
-                ui.add_enabled_ui(!is_live, |ui| {
-                    ui.checkbox(&mut self.live_auto_freq, s.auto_freq);
-                    if !self.live_auto_freq {
-                        ui.add(
-                            egui::DragValue::new(&mut self.live_manual_freq)
-                                .range(300.0..=1200.0)
-                                .speed(5.0)
-                                .suffix(" Hz"),
-                        );
-                    }
-                    ui.add_space(10.0);
-                    ui.checkbox(&mut self.live_adaptive_wpm, s.adaptive_wpm);
-                    ui.add(
-                        egui::DragValue::new(&mut self.live_wpm)
-                            .range(5.0..=45.0)
-                            .speed(0.5)
-                            .suffix(" WPM"),
-                    );
-                    ui.add_space(10.0);
-                    ui.label(RichText::new(s.sensitivity).color(p.text_muted));
-                    ui.add(
-                        egui::Slider::new(&mut self.live_min_amplitude, 0.003..=0.20)
-                            .fixed_decimals(3),
-                    );
-                    ui.add_space(6.0);
-                    ui.checkbox(&mut self.live_use_manual_thresh, s.manual_threshold);
-                    if self.live_use_manual_thresh {
-                        ui.add(
-                            egui::DragValue::new(&mut self.live_manual_thresh)
-                                .range(0.005..=0.80)
-                                .speed(0.005),
-                        );
+                        self.clear_live();
                     }
                 });
-            });
+
+                ui.add_space(6.0);
+                ui.add_enabled_ui(!is_live, |ui| {
+                    ui.spacing_mut().slider_width =
+                        (ui.available_width() * 0.44).clamp(90.0, 160.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut self.live_auto_freq, s.auto_freq);
+                        if !self.live_auto_freq {
+                            ui.add(
+                                egui::DragValue::new(&mut self.live_manual_freq)
+                                    .range(300.0..=1200.0)
+                                    .speed(5.0)
+                                    .suffix(" Hz"),
+                            );
+                        }
+                        ui.add_space(6.0);
+                        ui.checkbox(&mut self.live_adaptive_wpm, s.adaptive_wpm);
+                        ui.add(
+                            egui::DragValue::new(&mut self.live_wpm)
+                                .range(5.0..=45.0)
+                                .speed(0.5)
+                                .suffix(" WPM"),
+                        );
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(s.sensitivity).color(p.text_muted));
+                        ui.add(
+                            egui::Slider::new(&mut self.live_min_amplitude, 0.003..=0.20)
+                                .fixed_decimals(3),
+                        );
+                        ui.checkbox(&mut self.live_use_manual_thresh, s.manual_threshold);
+                        if self.live_use_manual_thresh {
+                            ui.add(
+                                egui::DragValue::new(&mut self.live_manual_thresh)
+                                    .range(0.005..=0.80)
+                                    .speed(0.005),
+                            );
+                        }
+                    });
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(s.audio_input).color(p.text_muted).strong());
+
+                    ui.add_enabled_ui(!is_live, |ui| {
+                        egui::ComboBox::from_id_salt("live_device_combo")
+                            .width(300.0)
+                            .selected_text(&selected_label)
+                            .show_ui(ui, |ui| {
+                                for (i, name) in self.devices.iter().enumerate() {
+                                    ui.selectable_value(
+                                        &mut self.selected_device_idx,
+                                        Some(i),
+                                        name,
+                                    );
+                                }
+                            });
+                        if ui.button(s.refresh).clicked() {
+                            self.refresh_devices();
+                        }
+                    });
+                    #[cfg(target_arch = "wasm32")]
+                    if self.selected_device_idx != prev_idx {
+                        self.save_selected_web_device();
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _ = prev_idx;
+
+                    ui.add_space(10.0);
+                    if is_live {
+                        let stop_btn =
+                            egui::Button::new(RichText::new(s.stop).strong().color(Color32::WHITE))
+                                .fill(p.stop_btn_bg)
+                                .min_size(Vec2::new(108.0, 28.0));
+                        if ui.add(stop_btn).clicked() {
+                            self.stop_live();
+                        }
+                    } else {
+                        let start_btn = egui::Button::new(
+                            RichText::new(s.start_live).strong().color(p.on_accent_text),
+                        )
+                        .fill(p.accent_green)
+                        .min_size(Vec2::new(136.0, 28.0));
+                        if ui
+                            .add_enabled(!self.devices.is_empty(), start_btn)
+                            .clicked()
+                        {
+                            self.start_live();
+                        }
+                    }
+
+                    if ui.button(s.clear).clicked() {
+                        self.clear_live();
+                    }
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_enabled_ui(!is_live, |ui| {
+                        ui.checkbox(&mut self.live_auto_freq, s.auto_freq);
+                        if !self.live_auto_freq {
+                            ui.add(
+                                egui::DragValue::new(&mut self.live_manual_freq)
+                                    .range(300.0..=1200.0)
+                                    .speed(5.0)
+                                    .suffix(" Hz"),
+                            );
+                        }
+                        ui.add_space(10.0);
+                        ui.checkbox(&mut self.live_adaptive_wpm, s.adaptive_wpm);
+                        ui.add(
+                            egui::DragValue::new(&mut self.live_wpm)
+                                .range(5.0..=45.0)
+                                .speed(0.5)
+                                .suffix(" WPM"),
+                        );
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(s.sensitivity).color(p.text_muted));
+                        ui.add(
+                            egui::Slider::new(&mut self.live_min_amplitude, 0.003..=0.20)
+                                .fixed_decimals(3),
+                        );
+                        ui.add_space(6.0);
+                        ui.checkbox(&mut self.live_use_manual_thresh, s.manual_threshold);
+                        if self.live_use_manual_thresh {
+                            ui.add(
+                                egui::DragValue::new(&mut self.live_manual_thresh)
+                                    .range(0.005..=0.80)
+                                    .speed(0.005),
+                            );
+                        }
+                    });
+                });
+            }
 
             // Telemetry bar
             ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                let (freq, mag, floor, in_tone) = match self.tracker.as_ref() {
-                    Some(t) => (
-                        t.locked_freq(),
-                        t.current_mag(),
-                        t.noise_floor(),
-                        t.in_tone(),
-                    ),
-                    None => (0.0, 0.0, 0.0, false),
-                };
-                let wpm = self
-                    .decoder
-                    .as_ref()
-                    .map_or(self.live_wpm, |d| d.current_wpm());
+            let (freq, mag, floor, in_tone) = match self.tracker.as_ref() {
+                Some(t) => (
+                    t.locked_freq(),
+                    t.current_mag(),
+                    t.noise_floor(),
+                    t.in_tone(),
+                ),
+                None => (0.0, 0.0, 0.0, false),
+            };
+            let wpm = self
+                .decoder
+                .as_ref()
+                .map_or(self.live_wpm, |d| d.current_wpm());
+            let (tone_lbl, tone_col) = if in_tone {
+                (s.state_tone, p.accent_green)
+            } else {
+                (s.state_silence, p.text_muted)
+            };
 
-                metric_chip(ui, s.chip_freq, &format!("{freq:.0} Hz"), p.accent_cyan, p);
-                metric_chip(ui, s.chip_vel, &format!("{wpm:.1} WPM"), p.accent_indigo, p);
-                metric_chip(ui, s.chip_level, &format!("{mag:.3}"), p.text_primary, p);
-                metric_chip(ui, s.chip_noise, &format!("{floor:.3}"), p.text_muted, p);
-                let (tone_lbl, tone_col) = if in_tone {
-                    (s.state_tone, p.accent_green)
-                } else {
-                    (s.state_silence, p.text_muted)
-                };
-                metric_chip(ui, s.chip_state, tone_lbl, tone_col, p);
-
+            if is_mobile {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    metric_chip(ui, s.chip_freq, &format!("{freq:.0} Hz"), p.accent_cyan, p);
+                    metric_chip(ui, s.chip_vel, &format!("{wpm:.1} WPM"), p.accent_indigo, p);
+                    metric_chip(ui, s.chip_level, &format!("{mag:.3}"), p.text_primary, p);
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    metric_chip(ui, s.chip_noise, &format!("{floor:.3}"), p.text_muted, p);
+                    metric_chip(ui, s.chip_state, tone_lbl, tone_col, p);
+                });
                 if let Some((msg, is_err)) = &self.live_status {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(msg).size(12.0).color(if *is_err {
-                        p.accent_red
-                    } else {
-                        p.text_muted
-                    }));
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(msg).size(12.0).color(if *is_err {
+                            p.accent_red
+                        } else {
+                            p.text_muted
+                        }))
+                        .wrap(),
+                    );
                 }
-            });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    metric_chip(ui, s.chip_freq, &format!("{freq:.0} Hz"), p.accent_cyan, p);
+                    metric_chip(ui, s.chip_vel, &format!("{wpm:.1} WPM"), p.accent_indigo, p);
+                    metric_chip(ui, s.chip_level, &format!("{mag:.3}"), p.text_primary, p);
+                    metric_chip(ui, s.chip_noise, &format!("{floor:.3}"), p.text_muted, p);
+                    metric_chip(ui, s.chip_state, tone_lbl, tone_col, p);
+
+                    if let Some((msg, is_err)) = &self.live_status {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(msg).size(12.0).color(if *is_err {
+                            p.accent_red
+                        } else {
+                            p.text_muted
+                        }));
+                    }
+                });
+            }
         });
 
         ui.add_space(10.0);
 
         // Synchronized real-time graph card fills remaining height above bottom panel
         card_frame(p).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            if is_mobile {
                 ui.label(
                     RichText::new(format!(
                         "{} {:.0} s",
@@ -1598,43 +1905,100 @@ impl MorseGuiApp {
                     .strong()
                     .color(p.text_primary),
                 );
-                ui.add_space(12.0);
-                ui.label(RichText::new(s.scale_label).color(p.text_muted));
-                if ui.small_button(" − ").clicked() {
-                    self.live_window_secs = (self.live_window_secs - 5.0)
-                        .clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
-                }
-                ui.add(
-                    egui::Slider::new(
-                        &mut self.live_window_secs,
-                        MIN_WINDOW_SECONDS..=MAX_HISTORY_SECONDS,
-                    )
-                    .step_by(1.0)
-                    .suffix(" s"),
-                );
-                if ui.small_button(" + ").clicked() {
-                    self.live_window_secs = (self.live_window_secs + 5.0)
-                        .clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
-                }
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    legend_dot(ui, p.accent_amber, s.legend_symbols, p);
-                    ui.add_space(8.0);
-                    legend_dot(ui, p.accent_green, s.legend_pulse, p);
-                    ui.add_space(8.0);
-                    legend_dot(ui, p.accent_cyan, s.legend_envelope, p);
-                    ui.add_space(8.0);
-                    legend_dot(ui, p.accent_cyan_soft, s.legend_wave, p);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(s.scale_label).color(p.text_muted));
+                    if ui
+                        .add(egui::Button::new("−").min_size(Vec2::new(28.0, 28.0)))
+                        .clicked()
+                    {
+                        self.live_window_secs = (self.live_window_secs - 5.0)
+                            .clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
+                    }
+                    ui.spacing_mut().slider_width =
+                        (ui.available_width() - 135.0).clamp(70.0, 160.0);
+                    ui.add(
+                        egui::Slider::new(
+                            &mut self.live_window_secs,
+                            MIN_WINDOW_SECONDS..=MAX_HISTORY_SECONDS,
+                        )
+                        .step_by(1.0)
+                        .suffix(" s"),
+                    );
+                    if ui
+                        .add(egui::Button::new("+").min_size(Vec2::new(28.0, 28.0)))
+                        .clicked()
+                    {
+                        self.live_window_secs = (self.live_window_secs + 5.0)
+                            .clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
+                    }
                 });
-            });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    legend_dot(ui, p.accent_cyan_soft, s.legend_wave, p);
+                    legend_dot(ui, p.accent_cyan, s.legend_envelope, p);
+                    legend_dot(ui, p.accent_green, s.legend_pulse, p);
+                    legend_dot(ui, p.accent_amber, s.legend_symbols, p);
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} {:.0} s",
+                            s.graph_title_prefix, self.live_window_secs
+                        ))
+                        .strong()
+                        .color(p.text_primary),
+                    );
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(s.scale_label).color(p.text_muted));
+                    if ui.small_button(" − ").clicked() {
+                        self.live_window_secs = (self.live_window_secs - 5.0)
+                            .clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
+                    }
+                    ui.add(
+                        egui::Slider::new(
+                            &mut self.live_window_secs,
+                            MIN_WINDOW_SECONDS..=MAX_HISTORY_SECONDS,
+                        )
+                        .step_by(1.0)
+                        .suffix(" s"),
+                    );
+                    if ui.small_button(" + ").clicked() {
+                        self.live_window_secs = (self.live_window_secs + 5.0)
+                            .clamp(MIN_WINDOW_SECONDS, MAX_HISTORY_SECONDS);
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        legend_dot(ui, p.accent_amber, s.legend_symbols, p);
+                        ui.add_space(8.0);
+                        legend_dot(ui, p.accent_green, s.legend_pulse, p);
+                        ui.add_space(8.0);
+                        legend_dot(ui, p.accent_cyan, s.legend_envelope, p);
+                        ui.add_space(8.0);
+                        legend_dot(ui, p.accent_cyan_soft, s.legend_wave, p);
+                    });
+                });
+            }
             ui.add_space(6.0);
-            let graph_h = (ui.available_height() - 4.0).max(180.0);
+            let graph_h = if is_mobile {
+                196.0
+            } else {
+                (ui.available_height() - 4.0).max(180.0)
+            };
             let desired = Vec2::new(ui.available_width(), graph_h);
             paint_morse_scope(ui, desired, &self.scope, self.live_window_secs, None, p, s);
         });
     }
 
-    fn render_generate_tab(&mut self, ui: &mut egui::Ui, p: &UiPalette, s: &Strings) {
+    fn render_generate_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &UiPalette,
+        s: &Strings,
+        is_mobile: bool,
+    ) {
         let mut changed = false;
 
         card_frame(p).show(ui, |ui| {
@@ -1665,43 +2029,82 @@ impl MorseGuiApp {
             changed |= text_changed;
 
             ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(s.gen_preview_label)
-                        .strong()
-                        .color(p.text_primary),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.gen_dirty {
-                        ui.label(
-                            RichText::new(s.gen_updating)
+            if is_mobile {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(s.gen_preview_label)
+                            .strong()
+                            .color(p.text_primary),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.gen_dirty {
+                            ui.label(
+                                RichText::new(s.gen_updating)
+                                    .size(12.0)
+                                    .color(p.accent_amber),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} {:.1} s",
+                                    s.gen_duration_prefix, self.gen_cached_duration_secs
+                                ))
                                 .size(12.0)
-                                .color(p.accent_amber),
-                        );
-                    } else {
-                        ui.label(
-                            RichText::new(format!(
-                                "{} {:.1} s",
-                                s.gen_duration_prefix, self.gen_cached_duration_secs
-                            ))
-                            .size(12.0)
-                            .color(p.accent_cyan),
-                        );
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    if self.web_player.is_some() {
-                        ui.add_space(12.0);
-                        let follow_lbl = RichText::new(s.gen_follow_playback).size(12.0).color(
-                            if self.gen_follow_playback {
-                                p.accent_cyan
-                            } else {
-                                p.text_muted
-                            },
-                        );
-                        ui.checkbox(&mut self.gen_follow_playback, follow_lbl);
-                    }
+                                .color(p.accent_cyan),
+                            );
+                        }
+                    });
                 });
-            });
+                #[cfg(target_arch = "wasm32")]
+                if self.web_player.is_some() {
+                    let follow_lbl = RichText::new(s.gen_follow_playback).size(12.0).color(
+                        if self.gen_follow_playback {
+                            p.accent_cyan
+                        } else {
+                            p.text_muted
+                        },
+                    );
+                    ui.checkbox(&mut self.gen_follow_playback, follow_lbl);
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(s.gen_preview_label)
+                            .strong()
+                            .color(p.text_primary),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.gen_dirty {
+                            ui.label(
+                                RichText::new(s.gen_updating)
+                                    .size(12.0)
+                                    .color(p.accent_amber),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} {:.1} s",
+                                    s.gen_duration_prefix, self.gen_cached_duration_secs
+                                ))
+                                .size(12.0)
+                                .color(p.accent_cyan),
+                            );
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        if self.web_player.is_some() {
+                            ui.add_space(12.0);
+                            let follow_lbl = RichText::new(s.gen_follow_playback).size(12.0).color(
+                                if self.gen_follow_playback {
+                                    p.accent_cyan
+                                } else {
+                                    p.text_muted
+                                },
+                            );
+                            ui.checkbox(&mut self.gen_follow_playback, follow_lbl);
+                        }
+                    });
+                });
+            }
             ui.add_space(4.0);
             #[cfg(target_arch = "wasm32")]
             let mut seek_to_secs: Option<f32> = None;
@@ -1788,9 +2191,13 @@ impl MorseGuiApp {
             );
             ui.add_space(6.0);
 
+            let prev_slider_w = ui.spacing().slider_width;
+            if is_mobile {
+                ui.spacing_mut().slider_width = (ui.available_width() * 0.42).clamp(85.0, 160.0);
+            }
             egui::Grid::new("gen_params_grid")
                 .num_columns(2)
-                .spacing([18.0, 10.0])
+                .spacing([if is_mobile { 10.0 } else { 18.0 }, 10.0])
                 .show(ui, |ui| {
                     ui.label(RichText::new(s.gen_wpm_label).color(p.text_muted));
                     changed |= ui
@@ -1826,6 +2233,7 @@ impl MorseGuiApp {
                         .changed();
                     ui.end_row();
                 });
+            ui.spacing_mut().slider_width = prev_slider_w;
 
             if changed {
                 self.gen_dirty = true;
@@ -1841,6 +2249,12 @@ impl MorseGuiApp {
             }
 
             let has_text = !self.gen_text.trim().is_empty();
+            let btn_h = if is_mobile { 38.0 } else { 36.0 };
+            #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+            let play_w = if is_mobile { 132.0 } else { 140.0 };
+            let mp3_w = if is_mobile { 148.0 } else { 190.0 };
+            let wav_w = if is_mobile { 140.0 } else { 165.0 };
+            let copy_w = if is_mobile { 116.0 } else { 120.0 };
             ui.add_space(16.0);
             ui.horizontal_wrapped(|ui| {
                 #[cfg(target_arch = "wasm32")]
@@ -1854,7 +2268,7 @@ impl MorseGuiApp {
                                 .color(Color32::WHITE),
                         )
                         .fill(p.stop_btn_bg)
-                        .min_size(Vec2::new(140.0, 36.0));
+                        .min_size(Vec2::new(play_w, btn_h));
                         if ui.add(stop_btn).clicked() {
                             if let Some(pl) = self.web_player.take() {
                                 self.gen_last_elapsed_secs = pl.elapsed_secs();
@@ -1869,7 +2283,7 @@ impl MorseGuiApp {
                                 .color(p.on_accent_text),
                         )
                         .fill(p.accent_green)
-                        .min_size(Vec2::new(140.0, 36.0));
+                        .min_size(Vec2::new(play_w, btn_h));
                         if ui.add_enabled(has_text, play_btn).clicked() {
                             if self.gen_dirty || self.gen_cached_audio.is_none() {
                                 self.flush_gen_debounce();
@@ -1902,7 +2316,7 @@ impl MorseGuiApp {
                         .color(p.on_accent_text),
                 )
                 .fill(p.accent_cyan)
-                .min_size(Vec2::new(190.0, 36.0));
+                .min_size(Vec2::new(mp3_w, btn_h));
 
                 if ui.add_enabled(has_text, save_mp3_btn).clicked() {
                     if self.gen_dirty {
@@ -1962,7 +2376,7 @@ impl MorseGuiApp {
 
                 let save_wav_btn =
                     egui::Button::new(RichText::new(s.gen_save_wav).color(p.text_primary))
-                        .min_size(Vec2::new(165.0, 36.0));
+                        .min_size(Vec2::new(wav_w, btn_h));
                 if ui.add_enabled(has_text, save_wav_btn).clicked() {
                     if self.gen_dirty {
                         self.flush_gen_debounce();
@@ -2022,7 +2436,7 @@ impl MorseGuiApp {
                 if ui
                     .add_enabled(
                         has_text,
-                        egui::Button::new(s.copy_morse).min_size(Vec2::new(120.0, 36.0)),
+                        egui::Button::new(s.copy_morse).min_size(Vec2::new(copy_w, btn_h)),
                     )
                     .clicked()
                 {
@@ -2133,7 +2547,7 @@ impl MorseGuiApp {
         }
     }
 
-    fn render_file_tab(&mut self, ui: &mut egui::Ui, p: &UiPalette, s: &Strings) {
+    fn render_file_tab(&mut self, ui: &mut egui::Ui, p: &UiPalette, s: &Strings, is_mobile: bool) {
         card_frame(p).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -2143,7 +2557,10 @@ impl MorseGuiApp {
                         .color(p.on_accent_text),
                 )
                 .fill(p.accent_cyan)
-                .min_size(Vec2::new(190.0, 32.0));
+                .min_size(Vec2::new(
+                    if is_mobile { 170.0 } else { 190.0 },
+                    if is_mobile { 36.0 } else { 32.0 },
+                ));
 
                 if ui.add(pick_btn).clicked() {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -2166,7 +2583,10 @@ impl MorseGuiApp {
                 }
 
                 if let Some(name) = &self.file_display_name {
-                    ui.label(RichText::new(name).color(p.text_primary).monospace());
+                    ui.add(
+                        egui::Label::new(RichText::new(name).color(p.text_primary).monospace())
+                            .wrap(),
+                    );
                 } else {
                     ui.label(RichText::new(s.file_none).color(p.text_muted));
                 }
@@ -2259,7 +2679,11 @@ impl MorseGuiApp {
                 });
                 ui.add_space(8.0);
                 let scope_secs = view.duration_secs.clamp(0.5, MAX_HISTORY_SECONDS);
-                let h = (ui.available_height() - 46.0).max(160.0);
+                let h = if is_mobile {
+                    230.0
+                } else {
+                    (ui.available_height() - 46.0).max(160.0)
+                };
                 paint_morse_scope(
                     ui,
                     Vec2::new(ui.available_width(), h),
@@ -2271,139 +2695,203 @@ impl MorseGuiApp {
                 );
 
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let toggle_btn = if is_playing {
-                        egui::Button::new(
-                            RichText::new(s.file_pause)
-                                .strong()
-                                .size(12.5)
-                                .color(p.on_accent_text),
-                        )
-                        .fill(p.accent_amber)
-                        .min_size(Vec2::new(108.0, 28.0))
-                    } else {
-                        egui::Button::new(
-                            RichText::new(s.file_play)
-                                .strong()
-                                .size(12.5)
-                                .color(p.on_accent_text),
-                        )
-                        .fill(p.accent_green)
-                        .min_size(Vec2::new(108.0, 28.0))
-                    };
-                    if ui.add(toggle_btn).clicked() {
-                        if is_playing {
-                            play_action = Some(FilePlayAction::Pause);
-                        } else {
-                            play_action = Some(FilePlayAction::PlayFrom(playhead));
-                        }
-                    }
+                let compact_bar = ui.available_width() < 500.0;
+                let timer_text = format!(
+                    "{} / {}",
+                    format_time_secs(playhead),
+                    format_time_secs(duration)
+                );
+                let btn_h = if compact_bar { 34.0 } else { 28.0 };
+                let bar_h = if compact_bar { 30.0 } else { 24.0 };
 
-                    let stop_btn = egui::Button::new(
-                        RichText::new("■").strong().size(13.0).color(p.text_primary),
-                    )
-                    .min_size(Vec2::new(30.0, 28.0));
-                    if ui
-                        .add_enabled(is_playing || playhead > 0.0, stop_btn)
-                        .clicked()
-                    {
-                        play_action = Some(FilePlayAction::StopReset);
-                    }
+                let mut render_scrub_bar =
+                    |ui: &mut egui::Ui,
+                     bar_w: f32,
+                     playhead: &mut f32,
+                     play_action: &mut Option<FilePlayAction>| {
+                        let (bar_rect, bar_resp) = ui
+                            .allocate_exact_size(Vec2::new(bar_w, bar_h), Sense::click_and_drag());
+                        let bar_resp = bar_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
 
-                    ui.add_space(8.0);
-                    let timer_text = format!(
-                        "{} / {}",
-                        format_time_secs(playhead),
-                        format_time_secs(duration)
-                    );
-                    let timer_w = 104.0;
-                    let bar_w = (ui.available_width() - timer_w - 8.0).max(80.0);
-                    let (bar_rect, bar_resp) =
-                        ui.allocate_exact_size(Vec2::new(bar_w, 24.0), Sense::click_and_drag());
-                    let bar_resp = bar_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let pointer_frac = |pos: Pos2| -> f32 {
+                            ((pos.x - bar_rect.left()) / bar_rect.width().max(1.0)).clamp(0.0, 1.0)
+                        };
 
-                    let pointer_frac = |pos: Pos2| -> f32 {
-                        ((pos.x - bar_rect.left()) / bar_rect.width().max(1.0)).clamp(0.0, 1.0)
-                    };
-
-                    if bar_resp.drag_started() {
-                        self.file_was_playing_before_drag = is_playing;
-                        if is_playing {
-                            play_action = Some(FilePlayAction::Pause);
-                        }
-                    }
-                    if bar_resp.dragged() {
-                        if let Some(pos) = bar_resp.interact_pointer_pos() {
-                            playhead = pointer_frac(pos) * duration;
-                            self.file_playhead_secs = playhead;
-                        }
-                    }
-                    if bar_resp.drag_stopped() {
-                        if let Some(pos) = bar_resp.interact_pointer_pos() {
-                            playhead = pointer_frac(pos) * duration;
-                            self.file_playhead_secs = playhead;
-                        }
-                        if self.file_was_playing_before_drag {
-                            play_action = Some(FilePlayAction::PlayFrom(playhead));
-                        }
-                        self.file_was_playing_before_drag = false;
-                    } else if bar_resp.clicked() {
-                        if let Some(pos) = bar_resp.interact_pointer_pos() {
-                            playhead = pointer_frac(pos) * duration;
-                            self.file_playhead_secs = playhead;
+                        if bar_resp.drag_started() {
+                            self.file_was_playing_before_drag = is_playing;
                             if is_playing {
+                                *play_action = Some(FilePlayAction::Pause);
+                            }
+                        }
+                        if bar_resp.dragged() {
+                            if let Some(pos) = bar_resp.interact_pointer_pos() {
+                                *playhead = pointer_frac(pos) * duration;
+                                self.file_playhead_secs = *playhead;
+                            }
+                        }
+                        if bar_resp.drag_stopped() {
+                            if let Some(pos) = bar_resp.interact_pointer_pos() {
+                                *playhead = pointer_frac(pos) * duration;
+                                self.file_playhead_secs = *playhead;
+                            }
+                            if self.file_was_playing_before_drag {
+                                *play_action = Some(FilePlayAction::PlayFrom(*playhead));
+                            }
+                            self.file_was_playing_before_drag = false;
+                        } else if bar_resp.clicked() {
+                            if let Some(pos) = bar_resp.interact_pointer_pos() {
+                                *playhead = pointer_frac(pos) * duration;
+                                self.file_playhead_secs = *playhead;
+                                if is_playing {
+                                    *play_action = Some(FilePlayAction::PlayFrom(*playhead));
+                                }
+                            }
+                        }
+
+                        let bp = ui.painter();
+                        let track_h = 6.0;
+                        let track_rect = Rect::from_center_size(
+                            bar_rect.center(),
+                            Vec2::new(bar_rect.width(), track_h),
+                        );
+                        let track_color = Color32::from_rgba_unmultiplied(
+                            p.border.r(),
+                            p.border.g(),
+                            p.border.b(),
+                            if p.is_dark { 190 } else { 170 },
+                        );
+                        bp.rect_filled(track_rect, CornerRadius::same(3), track_color);
+
+                        let frac = (*playhead / duration).clamp(0.0, 1.0);
+                        let thumb_x = track_rect.left() + track_rect.width() * frac;
+                        if frac > 0.0 {
+                            let fill_rect = Rect::from_min_max(
+                                track_rect.min,
+                                Pos2::new(thumb_x, track_rect.bottom()),
+                            );
+                            bp.rect_filled(fill_rect, CornerRadius::same(3), p.accent_cyan);
+                        }
+                        let thumb_r = if compact_bar || bar_resp.hovered() || bar_resp.dragged() {
+                            7.5
+                        } else {
+                            6.0
+                        };
+                        bp.circle_filled(
+                            Pos2::new(thumb_x, track_rect.center().y),
+                            thumb_r,
+                            p.accent_cyan,
+                        );
+                        bp.circle_stroke(
+                            Pos2::new(thumb_x, track_rect.center().y),
+                            thumb_r,
+                            Stroke::new(1.5_f32, p.panel_bg),
+                        );
+                    };
+
+                if compact_bar {
+                    ui.horizontal(|ui| {
+                        let toggle_btn = if is_playing {
+                            egui::Button::new(
+                                RichText::new(s.file_pause)
+                                    .strong()
+                                    .size(12.5)
+                                    .color(p.on_accent_text),
+                            )
+                            .fill(p.accent_amber)
+                            .min_size(Vec2::new(108.0, btn_h))
+                        } else {
+                            egui::Button::new(
+                                RichText::new(s.file_play)
+                                    .strong()
+                                    .size(12.5)
+                                    .color(p.on_accent_text),
+                            )
+                            .fill(p.accent_green)
+                            .min_size(Vec2::new(108.0, btn_h))
+                        };
+                        if ui.add(toggle_btn).clicked() {
+                            if is_playing {
+                                play_action = Some(FilePlayAction::Pause);
+                            } else {
                                 play_action = Some(FilePlayAction::PlayFrom(playhead));
                             }
                         }
-                    }
 
-                    let bp = ui.painter();
-                    let track_h = 6.0;
-                    let track_rect = Rect::from_center_size(
-                        bar_rect.center(),
-                        Vec2::new(bar_rect.width(), track_h),
-                    );
-                    let track_color = Color32::from_rgba_unmultiplied(
-                        p.border.r(),
-                        p.border.g(),
-                        p.border.b(),
-                        if p.is_dark { 190 } else { 170 },
-                    );
-                    bp.rect_filled(track_rect, CornerRadius::same(3), track_color);
+                        let stop_btn = egui::Button::new(
+                            RichText::new("■").strong().size(13.0).color(p.text_primary),
+                        )
+                        .min_size(Vec2::new(34.0, btn_h));
+                        if ui
+                            .add_enabled(is_playing || playhead > 0.0, stop_btn)
+                            .clicked()
+                        {
+                            play_action = Some(FilePlayAction::StopReset);
+                        }
 
-                    let frac = (playhead / duration).clamp(0.0, 1.0);
-                    let thumb_x = track_rect.left() + track_rect.width() * frac;
-                    if frac > 0.0 {
-                        let fill_rect = Rect::from_min_max(
-                            track_rect.min,
-                            Pos2::new(thumb_x, track_rect.bottom()),
-                        );
-                        bp.rect_filled(fill_rect, CornerRadius::same(3), p.accent_cyan);
-                    }
-                    let thumb_r = if bar_resp.hovered() || bar_resp.dragged() {
-                        7.5
-                    } else {
-                        6.0
-                    };
-                    bp.circle_filled(
-                        Pos2::new(thumb_x, track_rect.center().y),
-                        thumb_r,
-                        p.accent_cyan,
-                    );
-                    bp.circle_stroke(
-                        Pos2::new(thumb_x, track_rect.center().y),
-                        thumb_r,
-                        Stroke::new(1.5_f32, p.panel_bg),
-                    );
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(timer_text)
-                                .font(FontId::monospace(11.5))
-                                .color(p.text_muted),
-                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(&timer_text)
+                                    .font(FontId::monospace(11.5))
+                                    .color(p.text_muted),
+                            );
+                        });
                     });
-                });
+                    let bar_w = ui.available_width().max(80.0);
+                    render_scrub_bar(ui, bar_w, &mut playhead, &mut play_action);
+                } else {
+                    ui.horizontal(|ui| {
+                        let toggle_btn = if is_playing {
+                            egui::Button::new(
+                                RichText::new(s.file_pause)
+                                    .strong()
+                                    .size(12.5)
+                                    .color(p.on_accent_text),
+                            )
+                            .fill(p.accent_amber)
+                            .min_size(Vec2::new(108.0, btn_h))
+                        } else {
+                            egui::Button::new(
+                                RichText::new(s.file_play)
+                                    .strong()
+                                    .size(12.5)
+                                    .color(p.on_accent_text),
+                            )
+                            .fill(p.accent_green)
+                            .min_size(Vec2::new(108.0, btn_h))
+                        };
+                        if ui.add(toggle_btn).clicked() {
+                            if is_playing {
+                                play_action = Some(FilePlayAction::Pause);
+                            } else {
+                                play_action = Some(FilePlayAction::PlayFrom(playhead));
+                            }
+                        }
+
+                        let stop_btn = egui::Button::new(
+                            RichText::new("■").strong().size(13.0).color(p.text_primary),
+                        )
+                        .min_size(Vec2::new(30.0, btn_h));
+                        if ui
+                            .add_enabled(is_playing || playhead > 0.0, stop_btn)
+                            .clicked()
+                        {
+                            play_action = Some(FilePlayAction::StopReset);
+                        }
+
+                        ui.add_space(8.0);
+                        let timer_w = 104.0;
+                        let bar_w = (ui.available_width() - timer_w - 8.0).max(80.0);
+                        render_scrub_bar(ui, bar_w, &mut playhead, &mut play_action);
+
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(&timer_text)
+                                    .font(FontId::monospace(11.5))
+                                    .color(p.text_muted),
+                            );
+                        });
+                    });
+                }
             });
         } else {
             card_frame(p).show(ui, |ui| {
@@ -2504,41 +2992,71 @@ impl eframe::App for MorseGuiApp {
 
         let p = self.palette();
         let s = self.strings();
+        let is_mobile = ctx.screen_rect().width() < MOBILE_BREAKPOINT;
 
         egui::TopBottomPanel::top("top_nav_bar")
             .frame(
                 Frame::new()
                     .fill(p.panel_bg)
                     .stroke(Stroke::new(1.0_f32, p.border))
-                    .inner_margin(Margin::symmetric(16, 10)),
+                    .inner_margin(if is_mobile {
+                        Margin::symmetric(10, 8)
+                    } else {
+                        Margin::symmetric(16, 10)
+                    }),
             )
             .show(ctx, |ui| {
-                self.render_top_bar(ui, &p, s);
+                self.render_top_bar(ui, &p, s, is_mobile);
             });
 
-        // Reserve the bottom 2-line output panel BEFORE CentralPanel so it never clips.
-        match self.tab {
-            ActiveTab::Live => {
-                egui::TopBottomPanel::bottom("two_line_output_panel")
-                    .frame(Frame::new().fill(p.bg).inner_margin(Margin {
-                        left: 14,
-                        right: 14,
-                        top: 0,
-                        bottom: 12,
-                    }))
-                    .show(ctx, |ui| {
-                        render_two_line_output_card(
-                            ui,
-                            &self.live_morse,
-                            &self.live_text,
-                            "live_out",
-                            &p,
-                            s,
-                        );
-                    });
-            }
-            ActiveTab::File => {
-                if let Some(view) = &self.file_result {
+        if is_mobile {
+            let mobile_content_w = (ctx.screen_rect().width() - 16.0).max(200.0);
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(p.bg).inner_margin(Margin::same(8)))
+                .show(ctx, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("mobile_main_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(mobile_content_w);
+                            match self.tab {
+                                ActiveTab::Live => {
+                                    self.render_live_tab(ui, &p, s, true);
+                                    ui.add_space(10.0);
+                                    render_two_line_output_card(
+                                        ui,
+                                        &self.live_morse,
+                                        &self.live_text,
+                                        "live_out",
+                                        &p,
+                                        s,
+                                    );
+                                }
+                                ActiveTab::Generate => {
+                                    self.render_generate_tab(ui, &p, s, true);
+                                }
+                                ActiveTab::File => {
+                                    self.render_file_tab(ui, &p, s, true);
+                                    if let Some(view) = &self.file_result {
+                                        ui.add_space(10.0);
+                                        render_two_line_output_card(
+                                            ui,
+                                            &view.morse,
+                                            &view.text,
+                                            "file_out",
+                                            &p,
+                                            s,
+                                        );
+                                    }
+                                }
+                            }
+                            ui.add_space(12.0);
+                        });
+                });
+        } else {
+            // Reserve the bottom 2-line output panel BEFORE CentralPanel so it never clips.
+            match self.tab {
+                ActiveTab::Live => {
                     egui::TopBottomPanel::bottom("two_line_output_panel")
                         .frame(Frame::new().fill(p.bg).inner_margin(Margin {
                             left: 14,
@@ -2549,25 +3067,46 @@ impl eframe::App for MorseGuiApp {
                         .show(ctx, |ui| {
                             render_two_line_output_card(
                                 ui,
-                                &view.morse,
-                                &view.text,
-                                "file_out",
+                                &self.live_morse,
+                                &self.live_text,
+                                "live_out",
                                 &p,
                                 s,
                             );
                         });
                 }
+                ActiveTab::File => {
+                    if let Some(view) = &self.file_result {
+                        egui::TopBottomPanel::bottom("two_line_output_panel")
+                            .frame(Frame::new().fill(p.bg).inner_margin(Margin {
+                                left: 14,
+                                right: 14,
+                                top: 0,
+                                bottom: 12,
+                            }))
+                            .show(ctx, |ui| {
+                                render_two_line_output_card(
+                                    ui,
+                                    &view.morse,
+                                    &view.text,
+                                    "file_out",
+                                    &p,
+                                    s,
+                                );
+                            });
+                    }
+                }
+                ActiveTab::Generate => {}
             }
-            ActiveTab::Generate => {}
-        }
 
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(p.bg).inner_margin(Margin::same(14)))
-            .show(ctx, |ui| match self.tab {
-                ActiveTab::Live => self.render_live_tab(ui, &p, s),
-                ActiveTab::Generate => self.render_generate_tab(ui, &p, s),
-                ActiveTab::File => self.render_file_tab(ui, &p, s),
-            });
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(p.bg).inner_margin(Margin::same(14)))
+                .show(ctx, |ui| match self.tab {
+                    ActiveTab::Live => self.render_live_tab(ui, &p, s, false),
+                    ActiveTab::Generate => self.render_generate_tab(ui, &p, s, false),
+                    ActiveTab::File => self.render_file_tab(ui, &p, s, false),
+                });
+        }
 
         // Translucent drop-zone overlay when dragging audio files over the window.
         let hovered_files = ctx.input(|i| i.raw.hovered_files.clone());
@@ -2710,14 +3249,31 @@ fn tab_button(
     label: &str,
     p: &UiPalette,
 ) {
+    tab_button_sized(ui, current, target, label, p, Vec2::new(112.0, 28.0));
+}
+
+fn tab_button_sized(
+    ui: &mut egui::Ui,
+    current: &mut ActiveTab,
+    target: ActiveTab,
+    label: &str,
+    p: &UiPalette,
+    size: Vec2,
+) {
     let selected = *current == target;
-    let btn = egui::Button::new(RichText::new(label).size(13.5).strong().color(if selected {
-        p.on_accent_text
-    } else {
-        p.text_primary
-    }))
+    let font_size = if size.y > 30.0 { 12.0 } else { 13.5 };
+    let btn = egui::Button::new(
+        RichText::new(label)
+            .size(font_size)
+            .strong()
+            .color(if selected {
+                p.on_accent_text
+            } else {
+                p.text_primary
+            }),
+    )
     .fill(if selected { p.accent_cyan } else { p.input_bg })
-    .min_size(Vec2::new(112.0, 28.0));
+    .min_size(size);
     if ui.add(btn).clicked() {
         *current = target;
     }
@@ -2772,21 +3328,40 @@ fn render_two_line_output_card(
     s: &Strings,
 ) {
     card_frame(p).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(s.translation_title)
-                    .strong()
-                    .color(p.text_primary),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button(s.copy_text).clicked() {
-                    ui.ctx().copy_text(text.trim().to_string());
-                }
-                if ui.button(s.copy_morse).clicked() {
-                    ui.ctx().copy_text(morse.trim().to_string());
-                }
+        if ui.available_width() < 420.0 {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(s.translation_title)
+                        .strong()
+                        .color(p.text_primary),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button(s.copy_morse).clicked() {
+                        ui.ctx().copy_text(morse.trim().to_string());
+                    }
+                    if ui.button(s.copy_text).clicked() {
+                        ui.ctx().copy_text(text.trim().to_string());
+                    }
+                });
             });
-        });
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(s.translation_title)
+                        .strong()
+                        .color(p.text_primary),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(s.copy_text).clicked() {
+                        ui.ctx().copy_text(text.trim().to_string());
+                    }
+                    if ui.button(s.copy_morse).clicked() {
+                        ui.ctx().copy_text(morse.trim().to_string());
+                    }
+                });
+            });
+        }
         ui.add_space(6.0);
         Frame::new()
             .fill(p.plot_bg)
@@ -2906,8 +3481,15 @@ fn paint_morse_scope(
         } else {
             Align2::CENTER_CENTER
         };
+        let text_x = if t == 0.0 {
+            x - 4.0
+        } else if (t - window_secs).abs() < 0.1 {
+            x + 4.0
+        } else {
+            x
+        };
         painter.text(
-            Pos2::new(x, rect.bottom() - axis_h * 0.5),
+            Pos2::new(text_x, rect.bottom() - axis_h * 0.5),
             align,
             label,
             FontId::monospace(10.5),
@@ -2940,10 +3522,10 @@ fn paint_morse_scope(
 
     if scope.frames.is_empty() {
         painter.text(
-            plot_rect.center(),
+            Pos2::new(plot_rect.center().x, wave_rect.center().y + 8.0),
             Align2::CENTER_CENTER,
             s.waiting_audio,
-            FontId::proportional(14.0),
+            FontId::proportional(13.5),
             p.text_muted,
         );
         return;
@@ -3386,42 +3968,18 @@ fn render_playback_spotlight(
         _ => (s.tone_pause, false),
     };
 
-    ui.horizontal(|ui| {
-        let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
-        let dp = ui.painter();
-        if is_tone_on {
-            dp.circle_filled(dot_rect.center(), 7.5, active_glow_fill);
-            dp.circle_filled(dot_rect.center(), 4.5, p.accent_amber);
-        } else {
-            dp.circle_filled(dot_rect.center(), 4.0, dim_symbol_color);
-        }
-
-        ui.add_sized(
-            [86.0, 16.0],
-            egui::Label::new(
-                RichText::new(tone_label)
-                    .size(11.5)
-                    .strong()
-                    .color(if is_tone_on {
-                        p.accent_amber
-                    } else {
-                        p.text_muted
-                    }),
-            ),
-        );
-
-        let timer_text = format!("{elapsed:.1}s / {total:.1}s");
-        let bar_w = (ui.available_width() - 96.0).max(60.0);
+    let timer_text = format!("{elapsed:.1}s / {total:.1}s");
+    let track_color = Color32::from_rgba_unmultiplied(
+        p.border.r(),
+        p.border.g(),
+        p.border.b(),
+        if p.is_dark { 170 } else { 150 },
+    );
+    let frac = (elapsed / total).clamp(0.0, 1.0);
+    let paint_progress = |ui: &mut egui::Ui, bar_w: f32| {
         let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 8.0), Sense::hover());
-        let track_color = Color32::from_rgba_unmultiplied(
-            p.border.r(),
-            p.border.g(),
-            p.border.b(),
-            if p.is_dark { 170 } else { 150 },
-        );
         ui.painter()
             .rect_filled(bar_rect, CornerRadius::same(4), track_color);
-        let frac = (elapsed / total).clamp(0.0, 1.0);
         if frac > 0.0 {
             let fill_rect = Rect::from_min_max(
                 bar_rect.min,
@@ -3430,15 +3988,73 @@ fn render_playback_spotlight(
             ui.painter()
                 .rect_filled(fill_rect, CornerRadius::same(4), p.accent_amber);
         }
+    };
 
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    if ui.available_width() < 420.0 {
+        ui.horizontal(|ui| {
+            let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
+            let dp = ui.painter();
+            if is_tone_on {
+                dp.circle_filled(dot_rect.center(), 7.5, active_glow_fill);
+                dp.circle_filled(dot_rect.center(), 4.5, p.accent_amber);
+            } else {
+                dp.circle_filled(dot_rect.center(), 4.0, dim_symbol_color);
+            }
             ui.label(
-                RichText::new(timer_text)
-                    .font(FontId::monospace(11.5))
-                    .color(p.text_muted),
+                RichText::new(tone_label)
+                    .size(11.5)
+                    .strong()
+                    .color(if is_tone_on {
+                        p.accent_amber
+                    } else {
+                        p.text_muted
+                    }),
             );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(&timer_text)
+                        .font(FontId::monospace(11.5))
+                        .color(p.text_muted),
+                );
+            });
         });
-    });
+        ui.add_space(4.0);
+        let bar_w = ui.available_width().max(60.0);
+        paint_progress(ui, bar_w);
+    } else {
+        ui.horizontal(|ui| {
+            let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
+            let dp = ui.painter();
+            if is_tone_on {
+                dp.circle_filled(dot_rect.center(), 7.5, active_glow_fill);
+                dp.circle_filled(dot_rect.center(), 4.5, p.accent_amber);
+            } else {
+                dp.circle_filled(dot_rect.center(), 4.0, dim_symbol_color);
+            }
+
+            ui.add_sized(
+                [86.0, 16.0],
+                egui::Label::new(RichText::new(tone_label).size(11.5).strong().color(
+                    if is_tone_on {
+                        p.accent_amber
+                    } else {
+                        p.text_muted
+                    },
+                )),
+            );
+
+            let bar_w = (ui.available_width() - 96.0).max(60.0);
+            paint_progress(ui, bar_w);
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(&timer_text)
+                        .font(FontId::monospace(11.5))
+                        .color(p.text_muted),
+                );
+            });
+        });
+    }
 
     seek_to_secs
 }

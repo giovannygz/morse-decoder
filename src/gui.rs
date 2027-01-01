@@ -682,6 +682,10 @@ pub struct MorseGuiApp {
     web_player: Option<WebAudioPlayer>,
     #[cfg(target_arch = "wasm32")]
     gen_follow_playback: bool,
+    #[cfg(target_arch = "wasm32")]
+    gen_show_spotlight: bool,
+    #[cfg(target_arch = "wasm32")]
+    gen_last_elapsed_secs: f32,
     gen_dirty: bool,
     gen_last_edit_time: f64,
     gen_status: Option<(String, bool)>,
@@ -801,6 +805,10 @@ impl MorseGuiApp {
             web_player: None,
             #[cfg(target_arch = "wasm32")]
             gen_follow_playback: true,
+            #[cfg(target_arch = "wasm32")]
+            gen_show_spotlight: false,
+            #[cfg(target_arch = "wasm32")]
+            gen_last_elapsed_secs: 0.0,
             gen_dirty: false,
             gen_last_edit_time: 0.0,
             gen_status: None,
@@ -1640,7 +1648,8 @@ impl MorseGuiApp {
                     .font(FontId::proportional(16.0))
                     .hint_text(s.gen_input_hint),
             );
-            changed |= text_resp.changed();
+            let text_changed = text_resp.changed();
+            changed |= text_changed;
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -1686,19 +1695,32 @@ impl MorseGuiApp {
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     #[cfg(target_arch = "wasm32")]
-                    if let (Some(player), Some(synth)) =
-                        (self.web_player.as_ref(), self.gen_cached_audio.as_ref())
-                    {
-                        seek_to_secs = render_playback_spotlight(
-                            ui,
-                            synth,
-                            player.elapsed_secs(),
-                            player.duration_secs().max(0.01),
-                            &mut self.gen_follow_playback,
-                            p,
-                            s,
-                        );
-                        return;
+                    if self.gen_show_spotlight {
+                        if let Some(synth) = self.gen_cached_audio.as_ref() {
+                            let (elapsed, total, is_playing) = match self.web_player.as_ref() {
+                                Some(player) => (
+                                    player.elapsed_secs(),
+                                    player.duration_secs().max(0.01),
+                                    true,
+                                ),
+                                None => (
+                                    self.gen_last_elapsed_secs.min(synth.duration_secs),
+                                    synth.duration_secs.max(0.01),
+                                    false,
+                                ),
+                            };
+                            seek_to_secs = render_playback_spotlight(
+                                ui,
+                                synth,
+                                elapsed,
+                                total,
+                                is_playing,
+                                &mut self.gen_follow_playback,
+                                p,
+                                s,
+                            );
+                            return;
+                        }
                     }
 
                     ScrollArea::vertical()
@@ -1732,6 +1754,8 @@ impl MorseGuiApp {
                     ) {
                         Ok(player) => {
                             self.web_player = Some(player);
+                            self.gen_show_spotlight = true;
+                            self.gen_last_elapsed_secs = offset_secs;
                             self.gen_status = None;
                         }
                         Err(err) => {
@@ -1793,6 +1817,10 @@ impl MorseGuiApp {
                 #[cfg(target_arch = "wasm32")]
                 {
                     self.web_player = None;
+                    if text_changed {
+                        self.gen_show_spotlight = false;
+                        self.gen_last_elapsed_secs = 0.0;
+                    }
                 }
             }
 
@@ -1812,7 +1840,9 @@ impl MorseGuiApp {
                         .fill(p.stop_btn_bg)
                         .min_size(Vec2::new(140.0, 36.0));
                         if ui.add(stop_btn).clicked() {
-                            self.web_player = None;
+                            if let Some(pl) = self.web_player.take() {
+                                self.gen_last_elapsed_secs = pl.elapsed_secs();
+                            }
                             self.gen_status = None;
                         }
                     } else {
@@ -1835,6 +1865,8 @@ impl MorseGuiApp {
                                 ) {
                                     Ok(player) => {
                                         self.web_player = Some(player);
+                                        self.gen_show_spotlight = true;
+                                        self.gen_last_elapsed_secs = 0.0;
                                         self.gen_follow_playback = true;
                                         self.gen_status = None;
                                     }
@@ -2410,9 +2442,14 @@ impl eframe::App for MorseGuiApp {
         #[cfg(target_arch = "wasm32")]
         {
             self.poll_web_async_slots();
-            if self.web_player.as_ref().is_some_and(|pl| pl.is_finished()) {
-                self.web_player = None;
-                self.gen_status = None;
+            if let Some(pl) = self.web_player.as_ref() {
+                if pl.is_finished() {
+                    self.gen_last_elapsed_secs = pl.duration_secs();
+                    self.web_player = None;
+                    self.gen_status = None;
+                } else {
+                    self.gen_last_elapsed_secs = pl.elapsed_secs();
+                }
             }
         }
 
@@ -3106,6 +3143,7 @@ fn render_playback_spotlight(
     synth: &SynthesizedMorse,
     elapsed: f32,
     total: f32,
+    is_playing: bool,
     follow_playback: &mut bool,
     p: &UiPalette,
     s: &Strings,
@@ -3185,7 +3223,7 @@ fn render_playback_spotlight(
 
     let scroll_region =
         Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 136.0));
-    if *follow_playback {
+    if is_playing && *follow_playback {
         let manual_scroll = ui.input(|i| {
             let pos = i.pointer.hover_pos().or_else(|| i.pointer.interact_pos());
             let Some(pos) = pos else {
@@ -3244,7 +3282,7 @@ fn render_playback_spotlight(
                         seek_to_secs = Some(letter.start_secs);
                         *follow_playback = false;
                     }
-                    if *follow_playback && scroll_target_idx == Some(l_idx) {
+                    if is_playing && *follow_playback && scroll_target_idx == Some(l_idx) {
                         ui.scroll_to_rect(rect.expand2(Vec2::new(0.0, 8.0)), Some(Align::Center));
                     }
                     let painter = ui.painter();

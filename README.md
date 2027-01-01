@@ -1,122 +1,212 @@
-# morse-decoder
+<a id="readme-top"></a>
 
-Aplicación de escritorio (interfaz gráfica en tema oscuro) y CLI en Rust para decodificar y generar código Morse a partir de archivos de audio o entrada de micrófono en tiempo real.
+<div align="center">
 
-## Características
+  [![Deploy to GitHub Pages][deploy-shield]][deploy-url]
+  [![License: GPL-3.0][license-shield]][license-url]
+  [![Rust][rust-shield]][rust-url]
+  [![WebAssembly][wasm-shield]][wasm-url]
 
-- **Interfaz gráfica en tema oscuro (`eframe` / `egui`) — escritorio y web (WebAssembly)**:
-  - **En Vivo (30s):** selector de dispositivo de entrada de audio (`cpal` en escritorio / Web Audio API en navegador), controles de frecuencia/velocidad/sensibilidad, medidores en vivo y **gráfica sincronizada de los últimos 30 segundos** (onda + envolvente Goertzel, pulso binario ON/OFF, y puntos/rayas/letras alineados).
-  - **Texto a Morse (MP3):** convierte texto a código Morse con vista previa en vivo y guarda/descarga en **MP3** (en Rust puro y seguro vía `sori-mp3-enc`, sin C ni `unsafe`, compatible con WASM) o **WAV**.
-  - **Archivo de Audio:** abre archivos MP3, WAV, OGG, FLAC o M4A/AAC, muestra la señal y el resultado en 2 líneas (`Morse:` / `Texto:`).
-- **Soporte de múltiples formatos de archivo** (vía `symphonia`, sin FFmpeg): **MP3, WAV, OGG, FLAC y M4A/AAC**.
-- **Detección automática de frecuencia** (algoritmo de Goertzel con ventana de Hann, rango 300–1200 Hz).
-- **Compensación de sesgo acústico y velocidad adaptativa (WPM)** mediante clustering 1D (2-means) sobre pulsos y silencios.
-- Soporte para `A–Z`, `0–9`, `Ñ` (`--.--`) y puntuación común.
+  <h1 align="center">Morse Decoder Studio</h1>
 
-## Compilación
+  <p align="center">
+    A real-time Morse code audio decoder, visualizer, and MP3/WAV synthesizer built in pure Rust — runs in the browser (WebAssembly), as a desktop app, and as a CLI.
+    <br />
+    <br />
+    <a href="https://giovannygz.github.io/morse-decoder/"><strong>Launch Live Web App »</strong></a>
+    &middot;
+    <a href="https://github.com/giovannygz/morse-decoder/issues/new?labels=bug">Report Bug</a>
+    &middot;
+    <a href="https://github.com/giovannygz/morse-decoder/issues/new?labels=enhancement">Request Feature</a>
+  </p>
+</div>
 
-Requiere Rust (`rustup` / `cargo`):
+<details>
+  <summary>Table of Contents</summary>
+  <ol>
+    <li>
+      <a href="#about-the-project">About The Project</a>
+      <ul>
+        <li><a href="#key-features">Key Features</a></li>
+        <li><a href="#built-with">Built With</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#getting-started">Getting Started</a>
+      <ul>
+        <li><a href="#prerequisites">Prerequisites</a></li>
+        <li><a href="#installation--build">Installation &amp; Build</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#usage">Usage</a>
+      <ul>
+        <li><a href="#web-app-webassembly">Web App (WebAssembly)</a></li>
+        <li><a href="#desktop-gui">Desktop GUI</a></li>
+        <li><a href="#cli">CLI</a></li>
+      </ul>
+    </li>
+    <li><a href="#privacy--security">Privacy &amp; Security</a></li>
+    <li><a href="#running-tests">Running Tests</a></li>
+    <li><a href="#license">License</a></li>
+  </ol>
+</details>
+
+## About The Project
+
+**Morse Decoder Studio** decodes Morse code from live microphone input or audio files and converts text back into playable, downloadable Morse audio — all powered by a single Rust codebase targeting **WebAssembly**, **native desktop GUI (`eframe`/`egui`)**, and **CLI**.
+
+### Key Features
+
+- **Live Microphone Decoder:**
+  - Real-time synchronized 3-band scope: waveform + Hann-windowed Goertzel envelope (300–1200 Hz), debounced binary ON/OFF pulse, and aligned dots/dashes/letters.
+  - Adjustable graph time scale (5–60 s) with slider and `−` / `+` buttons.
+  - Automatic frequency locking, 1D adaptive WPM clustering (2-means), and acoustic pulse-stretch bias compensation.
+  - 2-line live translation output (`Morse:` / `Text:`) with one-click copy buttons.
+- **Audio File Decoder:**
+  - Multi-format decoding via `symphonia` (no FFmpeg required): **MP3, WAV, OGG, FLAC, and M4A/AAC**.
+  - **Drag-and-drop** file loading across both web and desktop.
+  - Built-in audio playback with an interactive timeline/scrub bar and a synchronized vertical playhead cursor on the signal graph.
+- **Text-to-Morse Studio (MP3 / WAV):**
+  - 450 ms debounced live Morse preview supporting `A–Z`, `0–9`, Spanish `Ñ` (`--.--`), accented vowels, and common punctuation.
+  - **Synchronized playback spotlight animation** in the browser: inactive letters dim while the active letter and exact sounding dot or dash glow brightly, with click-to-seek, auto-scroll, and a **Follow playback** toggle (automatically pauses when scrolling manually).
+  - Pure safe Rust MP3 encoding via [`sori-mp3-enc`](https://crates.io/crates/sori-mp3-enc) (zero C FFI, zero `unsafe`) plus 16-bit PCM WAV export.
+- **Web Experience:**
+  - Default **English** UI with instant **ES / EN** language switcher.
+  - **Dark / Light** theme toggle and persistent preferences (`localStorage`) for language, theme, and preferred audio input device.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+### Built With
+
+- [![Rust][rust-badge]][rust-url]
+- [![WebAssembly][wasm-badge]][wasm-url]
+- [![egui/eframe][egui-badge]][egui-url]
+- [![Trunk][trunk-badge]][trunk-url]
+- [![GitHub Actions][gha-badge]][gha-url]
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+## Getting Started
+
+### Prerequisites
+
+- [Rust](https://www.rust-lang.org/tools/install) (stable toolchain with `cargo` and `rustup`)
+- For the WebAssembly build only:
+  ```powershell
+  rustup target add wasm32-unknown-unknown
+  cargo install --locked trunk
+  ```
+
+### Installation & Build
+
+Clone the repository and build either the native binary or the WebAssembly bundle:
 
 ```powershell
+git clone https://github.com/giovannygz/morse-decoder.git
+cd morse-decoder
+
+# Native desktop GUI + CLI release build
 cargo build --release
+
+# WebAssembly development server (http://127.0.0.1:8080)
+trunk serve --release
+
+# WebAssembly production bundle (outputs to dist/)
+trunk build --release
 ```
 
-El ejecutable queda en `target\release\morse-decoder.exe`.
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-## Uso
+## Usage
 
-### 0. Interfaz gráfica (tema oscuro)
+### Web App (WebAssembly)
 
-Ejecuta sin argumentos o con `gui`:
+Open the hosted version directly — no installation required:
+
+**https://giovannygz.github.io/morse-decoder/**
+
+> **Note:** Browser microphone capture requires **HTTPS** (provided automatically by GitHub Pages) or `localhost` / `127.0.0.1`.
+
+### Desktop GUI
+
+Launch without arguments or with the `gui` subcommand:
 
 ```powershell
 .\target\release\morse-decoder.exe
-# o bien:
+# or
 .\target\release\morse-decoder.exe gui
 ```
 
-### 1. Decodificar un archivo de audio (MP3, WAV, OGG, FLAC, M4A)
+### CLI
+
+Decode an audio file (MP3, WAV, OGG, FLAC, M4A):
 
 ```powershell
-.\target\release\morse-decoder.exe file ruta\al\audio.mp3
+.\target\release\morse-decoder.exe file path\to\audio.mp3 --show-morse --verbose
 ```
 
-Con salida de símbolos Morse e información de diagnóstico:
-
-```powershell
-.\target\release\morse-decoder.exe file ruta\al\audio.wav --show-morse --verbose
-```
-
-También puedes fijar manualmente la frecuencia, velocidad o umbral:
-
-```powershell
-.\target\release\morse-decoder.exe file ruta\al\audio.mp3 --freq 700 --wpm 20 --threshold 0.15
-```
-
-### 2. Listar dispositivos de entrada de audio
+List available audio input devices:
 
 ```powershell
 .\target\release\morse-decoder.exe devices
 ```
 
-### 3. Decodificar audio en vivo (micrófono)
-
-Con `--show-morse`, la salida se muestra en **2 líneas** actualizadas en tiempo real:
-
-```text
-Morse: ... --- ... / .... --- .-.. .-
-Texto: SOS HOLA
-```
-
-```powershell
-.\target\release\morse-decoder.exe live --show-morse --verbose
-```
-
-Puedes añadir `--meter` para ver un medidor en vivo de frecuencia, nivel de señal, ruido y velocidad (WPM) al calibrar tu micrófono:
+Decode live microphone input with 2-line Morse/text output and calibration meter:
 
 ```powershell
 .\target\release\morse-decoder.exe live --show-morse --meter
 ```
 
-Para elegir un dispositivo específico o fijar frecuencia/velocidad:
+Generate a Morse audio file (MP3 or WAV depending on extension):
 
 ```powershell
-.\target\release\morse-decoder.exe live --device "Microphone" --freq 700 --wpm 18 --fixed-wpm
+.\target\release\morse-decoder.exe generate "HELLO WORLD SOS" -o sample.mp3 --wpm 20 --freq 700
+.\target\release\morse-decoder.exe generate "HELLO WORLD SOS" -o sample.wav --wpm 20 --freq 700 --noise 0.05
 ```
 
-> **Consejo para Windows:** si las rayas largas (`---`) se cortan, desactiva las *Mejoras de audio* (supresión de ruido / cancelación de eco / ganancia automática) en *Configuración → Sistema → Sonido → Entrada → propiedades del micrófono*.
+> **Windows tip:** If long dashes (`---`) break up during live capture, disable *Audio Enhancements* (noise suppression / echo cancellation / AGC) in *Settings → System → Sound → Input → Microphone properties*.
 
-Pulsa `Ctrl+C` para detener la captura.
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-### 4. Generar un archivo de audio (MP3 o WAV)
+## Privacy & Security
 
-La extensión del archivo determina el formato (`.mp3` o `.wav`):
+- **100% client-side in WebAssembly:** audio files, microphone streams, and generated MP3/WAV exports are processed locally in your browser and never uploaded to any server.
+- **No external runtime dependencies:** the bundled `dist/` output loads zero third-party scripts, fonts, or CDNs.
+- **Memory safety:** `MAX_AUDIO_BYTES` caps uploaded audio at 100 MB, and the WASM build compiles with zero `unsafe` code in application sources (`sori-mp3-enc` enforces `#![forbid(unsafe_code)]`).
 
-```powershell
-.\target\release\morse-decoder.exe generate "HOLA MUNDO SOS" -o prueba.mp3 --wpm 20 --freq 650
-.\target\release\morse-decoder.exe generate "HOLA MUNDO SOS" -o prueba.wav --wpm 20 --freq 650 --noise 0.05
-```
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-## Versión Web (WebAssembly)
+## Running Tests
 
-La misma interfaz en tema oscuro compila a **WebAssembly (WASM)** sin dependencias externas de JS/CDN:
-
-```powershell
-# Instalar target y Trunk (una sola vez)
-rustup target add wasm32-unknown-unknown
-cargo install --locked trunk
-
-# Servidor local en http://127.0.0.1:8080
-trunk serve
-
-# Compilar bundle estático de producción en dist/
-trunk build --release
-```
-
-> **Nota:** Para usar el micrófono en producción fuera de `localhost`/`127.0.0.1`, el navegador exige **HTTPS**.
-
-## Pruebas
+Run all unit and integration tests (including round-trip MP3 encoding/decoding and timing regression tests):
 
 ```powershell
 cargo test
 ```
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+## License
+
+Distributed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**. See [`LICENSE`](LICENSE) for the full license text.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- Markdown link & image definitions -->
+[deploy-shield]: https://github.com/giovannygz/morse-decoder/actions/workflows/deploy.yml/badge.svg
+[deploy-url]: https://github.com/giovannygz/morse-decoder/actions/workflows/deploy.yml
+[license-shield]: https://img.shields.io/badge/License-GPL--3.0-blue.svg
+[license-url]: https://github.com/giovannygz/morse-decoder/blob/main/LICENSE
+[rust-shield]: https://img.shields.io/badge/Rust-stable-orange.svg?logo=rust
+[rust-url]: https://www.rust-lang.org/
+[wasm-shield]: https://img.shields.io/badge/Target-WebAssembly-654FF0.svg?logo=webassembly&logoColor=white
+[wasm-url]: https://webassembly.org/
+[rust-badge]: https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white
+[wasm-badge]: https://img.shields.io/badge/WebAssembly-654FF0?style=for-the-badge&logo=webassembly&logoColor=white
+[egui-badge]: https://img.shields.io/badge/egui%20%2F%20eframe-0.31-1E88E5?style=for-the-badge
+[egui-url]: https://github.com/emilk/egui
+[trunk-badge]: https://img.shields.io/badge/Trunk-WASM%20Bundler-38BDF8?style=for-the-badge
+[trunk-url]: https://trunkrs.dev/
+[gha-badge]: https://img.shields.io/badge/GitHub%20Actions-Pages-2088FF?style=for-the-badge&logo=githubactions&logoColor=white
+[gha-url]: https://github.com/giovannygz/morse-decoder/actions

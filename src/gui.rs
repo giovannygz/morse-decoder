@@ -718,13 +718,13 @@ impl MorseGuiApp {
         #[cfg(target_arch = "wasm32")]
         let lang = storage_get(STORAGE_KEY_LANG)
             .map(|v| {
-                if v == "en" {
-                    Language::En
-                } else {
+                if v == "es" {
                     Language::Es
+                } else {
+                    Language::En
                 }
             })
-            .unwrap_or(Language::Es);
+            .unwrap_or(Language::En);
         #[cfg(not(target_arch = "wasm32"))]
         let lang = Language::Es;
 
@@ -742,7 +742,12 @@ impl MorseGuiApp {
         #[cfg(target_arch = "wasm32")]
         request_audio_devices(Rc::clone(&web_devices_slot));
 
-        let initial_text = "HOLA MUNDO SOS".to_string();
+        let initial_text = if lang == Language::En {
+            "HELLO WORLD SOS"
+        } else {
+            "HOLA MUNDO SOS"
+        }
+        .to_string();
         let initial_wpm = 20.0_f32;
         let initial_morse = encode_text(&initial_text);
         let initial_dur = estimate_morse_duration_secs(&initial_morse, initial_wpm);

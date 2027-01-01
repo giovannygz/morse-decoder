@@ -2,6 +2,7 @@
 name = "morse-decoder"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-only"
 description = "Desktop, CLI, and WebAssembly Morse code decoder and generator with dark-theme GUI and pure-Rust MP3 export"
 
 [dependencies]
